@@ -603,9 +603,9 @@ function rewrite(t, text, el) {
 }
 
 // ---------- the terminal ----------
-// Commands that are screens in the CLI (/plugin, a bare /mcp, /model, /config)
+// Commands that are screens in the CLI (/plugin, a bare /context, /usage, /mcp, /model, /config)
 // cannot be answered as text, so they open the real claude on this session.
-const SCREENS = ['mcp', 'model', 'config'];
+const SCREENS = ['context', 'usage', 'mcp', 'model', 'config'];
 const allCommands = () =>
   (commands ??= api('/api/commands')
     .then((all) => [
