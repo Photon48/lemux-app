@@ -121,8 +121,12 @@ function withRefs(text, ctx = []) {
   );
 }
 
-function turnEl(t) {
+function turnEl(t, k) {
   const who = (name) => h('div', { className: 'who', textContent: name });
+  // any turn but the latest exchange can become the latest: what follows is left behind
+  const next = k == null ? -1 : st.turns.findIndex((x, n) => n > k && x.role === 'user' && x.uuid);
+  const back =
+    next > 0 && h('button', { textContent: 'Back to here', onclick: () => rewind(st.turns[next].uuid) });
   if (t.role === 'user') {
     const text = said(t);
     if (stopped(t))
@@ -133,14 +137,12 @@ function turnEl(t) {
         h('div', { className: 'empty', textContent: 'Stopped' })
       );
     // a message that is in the transcript can be gone back to and rewritten
-    const again =
-      t.uuid &&
-      h('button', { className: 'again', textContent: 'Rewrite', onclick: () => rewrite(t, text, el) });
+    const again = t.uuid && h('button', { textContent: 'Rewrite', onclick: () => rewrite(t, text, el) });
     const el = h(
       'div',
       { className: 'turn user' },
       who('you'),
-      h('div', { className: 'txt' }, withRefs(text, t.ctx), again)
+      h('div', { className: 'txt' }, withRefs(text, t.ctx), h('span', { className: 'acts' }, back, again))
     );
     return el;
   }
@@ -175,6 +177,7 @@ function turnEl(t) {
     );
   }
   body.append(...[...arts.values()].map((a) => artLink(a, true)));
+  if (back) body.append(h('span', { className: 'acts' }, back));
   return h('div', { className: 'turn' }, who('cc'), body);
 }
 
@@ -366,7 +369,16 @@ function renderSession(force) {
         : `A new session in ${folder()}.`,
     });
   keepBottom(() => {
-    $('#col').replaceChildren(...st.turns.map(turnEl), hello || '', liveBox);
+    const behind =
+      st.behind > 0 &&
+      !st.live &&
+      h(
+        'p',
+        { className: 'empty' },
+        `Gone back to here: ${st.behind} later message${st.behind > 1 ? 's are' : ' is'} left behind, for good once you send the next one. `,
+        h('button', { className: 'link', textContent: 'Bring back', onclick: () => rewind('') })
+      );
+    $('#col').replaceChildren(...st.turns.map(turnEl), hello || '', behind || '', liveBox);
     renderLive();
     light();
   }, force);
@@ -477,7 +489,7 @@ async function loadList() {
 async function open(id, fork = '', spot = '') {
   const moved = id !== st.cur;
   if (moved) {
-    Object.assign(st, { cur: id, fork, turns: [], live: null, stream: '', asking: [], refs: [], redo: null });
+    Object.assign(st, { cur: id, fork, turns: [], live: null, stream: '', asking: [], refs: [], behind: 0 });
     history.replaceState(null, '', '#' + id);
     renderList();
     renderHead();
@@ -488,6 +500,7 @@ async function open(id, fork = '', spot = '') {
   // a session caught mid-turn keeps streaming under what the transcript already has
   Object.assign(st, {
     turns: j.turns,
+    behind: j.behind,
     asking: j.asking,
     stream: '',
     live: j.state === 'busy' ? { blocks: [] } : null,
@@ -513,12 +526,11 @@ const say = guard(async (text, more = {}) => {
     blocks: [{ kind: 'text', text }],
     ctx: refs.map((r) => ({ session: r.title.replace(/"/g, "'"), scope: 'ref' })),
   });
-  const redo = st.redo; // a message taken back after an early stop is replaced, not followed
-  Object.assign(st, { live: { blocks: [] }, refs: [], sent: text, redo: null });
+  Object.assign(st, { live: { blocks: [] }, refs: [], sent: text, behind: 0 });
   renderHead();
   renderSession(true);
   const id = st.cur;
-  const body = { id, text, fork: st.fork, refs: refs.map((r) => r.id), ...redo, ...more };
+  const body = { id, text, fork: st.fork, refs: refs.map((r) => r.id), ...more };
   await api('/api/send', body).catch((e) => {
     if (id === st.cur) st.live = null;
     void open(id);
@@ -535,16 +547,19 @@ const stop = guard(() => {
 function takeBack() {
   if (!st.early) return;
   st.early = false;
-  const k = st.turns.findLastIndex((t) => t.role === 'user' && !stopped(t));
-  if (k >= 0 && said(st.turns[k]) === st.sent) {
-    st.redo = { at: st.turns[k].uuid, restart: k === 0 };
-    st.turns = st.turns.slice(0, k);
-    renderSession(true);
-  }
   input.value = st.sent;
   grow();
   input.focus();
+  const last = st.turns.findLast((t) => t.role === 'user' && !stopped(t));
+  if (last?.uuid && said(last) === st.sent) return rewind(last.uuid);
 }
+// Go back: the message with this id and everything after it are left behind.
+// The server remembers, so it holds across a reload, until the next message is sent.
+const rewind = guard(async (at) => {
+  if (working()) return toast('cc is still working');
+  await api('/api/rewind', { id: st.cur, at });
+  await open(st.cur);
+});
 document.addEventListener(
   'keydown',
   (e) => {
@@ -727,6 +742,9 @@ document.addEventListener('click', () => ($('#menu').hidden = true));
 
 function sessionMenu(s, e) {
   e.stopPropagation();
+  // deleting a session takes its branches with it, and theirs
+  const under = (id) => st.sessions.filter((x) => x.parent === id).reduce((n, x) => n + 1 + under(x.id), 0);
+  const branches = under(s.id);
   menu(e.currentTarget, [
     ['Rename', () => rename(s)],
     ['Branch', () => fresh(s.id)],
@@ -735,11 +753,15 @@ function sessionMenu(s, e) {
     [
       'Delete',
       (btn) =>
-        sure(btn, 'Move to Trash?', () => {
-          void act('/api/delete', { id: s.id }).then(() => {
-            if (s.id === st.cur) fresh();
-          });
-        }),
+        sure(
+          btn,
+          branches ? `Trash it and its ${branches} branch${branches > 1 ? 'es' : ''}?` : 'Move to Trash?',
+          () => {
+            void act('/api/delete', { id: s.id }).then(() => {
+              if (s.id === st.cur) fresh();
+            });
+          }
+        ),
       'danger',
     ],
   ]);

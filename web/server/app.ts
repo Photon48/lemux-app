@@ -40,6 +40,7 @@ type Store = {
   replaced: Record<string, string>;
   parent: Record<string, string>;
   marks: Record<string, string>;
+  cut: Record<string, string>; // gone back: the first message left behind, until the next one is sent
 };
 const STORE = path.join(LEMUX_DIR, 'app.json');
 function load(): Store {
@@ -49,7 +50,7 @@ function load(): Store {
   } catch {
     /* first run */
   }
-  return { archived: [], replaced: {}, parent: {}, marks: {}, ...saved };
+  return { archived: [], replaced: {}, parent: {}, marks: {}, cut: {}, ...saved };
 }
 function save(change: (s: Store) => void) {
   const s = load();
@@ -162,6 +163,7 @@ function replace(id: string, copy: string) {
     s.replaced[id] = copy;
     if (s.parent[id]) s.parent[copy] = s.parent[id];
     if (s.marks[id]) s.marks[copy] = s.marks[id];
+    if (s.cut[id]) s.cut[copy] = s.cut[id];
     if (s.archived.includes(id)) s.archived.push(copy);
   });
 }
@@ -254,8 +256,12 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     const id = p.split('/')[3];
     if (p.startsWith('/api/session/') && isId(id)) {
       S.acknowledge(id);
+      // gone back to an earlier point: what came after it is kept out of sight
+      const all = turns(fileOf(id), true);
+      const cut = all.findIndex((t) => t.uuid === load().cut[id]);
       return json(res, 200, {
-        turns: turns(fileOf(id), true),
+        turns: cut < 0 ? all : all.slice(0, cut),
+        behind: cut < 0 ? 0 : all.length - cut,
         state: S.stateOf(id) ?? 'idle',
         asking: S.pendingPermissions(id),
       });
@@ -268,11 +274,15 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     const text = str(b.text).trim();
     if (!id || !text) return json(res, 400, { error: 'nothing to send' });
     if (S.isLive(id)) return json(res, 409, { error: 'this session is still working' });
-    // a rewritten message: carry on from just before the old one, which stays behind in the file
-    const at = isId(b.at) ? resumePointBefore(fileOf(id), new Set([b.at])) : undefined;
-    // the session's first message, stopped before cc answered: the session starts over
-    if (at === null && b.restart) remove(id);
+    // A rewritten message, or a session that was taken back to an earlier
+    // point: carry on from just before that message; the rest stays behind in the file.
+    const cut = load().cut[id];
+    const from = isId(b.at) ? b.at : cut;
+    const at = from ? resumePointBefore(fileOf(id), new Set([from])) : undefined;
+    // taken back past its first message (stopped before cc answered): the session starts over
+    if (at === null && from === cut) remove(id);
     else if (at === null) return json(res, 400, { error: 'that message is where the session starts' });
+    if (cut) save((s) => delete s.cut[id]);
     const fresh = !fs.existsSync(fileOf(id));
     const fork = fresh && isId(b.fork) && fs.existsSync(fileOf(b.fork)) ? b.fork : '';
     const refs = (Array.isArray(b.refs) ? b.refs : []).filter(isId).map(reference).filter(Boolean);
@@ -313,6 +323,11 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
   }
   if (!id || !fs.existsSync(fileOf(id))) return json(res, 404, { error: 'unknown session' });
   if (p === '/api/interrupt') return json(res, 200, { ok: await S.interrupt(id) });
+  if (p === '/api/rewind') {
+    // at: the first message to leave behind; none brings everything back
+    save((s) => (isId(b.at) ? (s.cut[id] = b.at) : delete s.cut[id]));
+    return json(res, 200, { ok: true });
+  }
   if (p === '/api/permission') {
     const reply = PermissionReplySchema.parse(b.reply);
     return json(res, 200, { ok: S.answerPermission(id, str(b.reqId), reply) });
@@ -325,14 +340,19 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
   }
   if (S.isLive(id)) return json(res, 409, { error: 'this session is still working' });
   if (p === '/api/delete') {
-    // a tiny copy goes together with the originals it stands for
+    // A session goes together with its branches, and theirs; a tiny copy
+    // goes together with the originals it stands for.
     const st = load();
     const all = [id];
     for (let more = true; more;) {
       more = false;
       for (const [old, copy] of Object.entries(st.replaced))
         if (all.includes(copy) && !all.includes(old)) more = !!all.push(old);
+      for (const [child, parent] of Object.entries(st.parent))
+        if (all.includes(parent) && !all.includes(child)) more = !!all.push(child);
     }
+    if (all.some((x) => S.isLive(x)))
+      return json(res, 409, { error: 'one of its branches is still working' });
     all.forEach(remove);
     save((s) => {
       s.archived = s.archived.filter((x) => !all.includes(x));
@@ -340,6 +360,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
         delete s.replaced[x];
         delete s.parent[x];
         delete s.marks[x];
+        delete s.cut[x];
       }
     });
     return json(res, 200, { ok: true });
@@ -411,6 +432,7 @@ server.on('upgrade', (req, socket, head) => {
   const made = path.join(os.tmpdir(), `lemux-app-${id}.copy`);
   if (!trusted(req) || url.pathname !== '/api/term' || !isId(id) || S.isLive(id)) return socket.destroy();
   wss.handleUpgrade(req, socket, head, (ws) => {
+    save((s) => delete s.cut[id]); // the CLI carries on from the real end of the session
     try {
       fs.chmodSync(HELPER, 0o755); // node-pty ships it without the execute bit
     } catch {
