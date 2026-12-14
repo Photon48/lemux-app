@@ -105,11 +105,13 @@ const artLink = (a, card) =>
     card && h('span', { className: 'go', textContent: 'open ↗' })
   );
 
+const reEsc = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // "@name" in a message, shown as the chip it was sent as
 function withRefs(text, ctx = []) {
   const names = ctx.filter((c) => c.scope === 'ref' && c.session).map((c) => c.session);
   if (!names.length) return [text];
-  const re = new RegExp(`(@(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}))`);
+  const re = new RegExp(`(@(?:${names.map(reEsc).join('|')}))`);
   const unsaid = names.filter((n) => !text.includes('@' + n)).map((n) => '@' + n);
   return [...unsaid, ...text.split(re)].map((p, k) =>
     k < unsaid.length || re.test(p) ? h('span', { className: 'chip', textContent: p }) : p
@@ -349,17 +351,113 @@ function renderSession(force) {
   keepBottom(() => {
     $('#col').replaceChildren(...st.turns.map(turnEl), hello || '', liveBox);
     renderLive();
+    light();
   }, force);
 }
+
+// ---------- highlights ----------
+// The words a branch started from, found again in what cc wrote. Markdown has
+// turned them into several elements by now, so the search runs over the text
+// nodes and forgives whatever whitespace the tags put between the words.
+function findIn(excerpt) {
+  const re = new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'));
+  for (const body of document.querySelectorAll('#col > .turn .md')) {
+    const nodes = [];
+    let text = '';
+    const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode()); text += n.data) nodes.push([n, text.length]);
+    const m = re.exec(text);
+    if (!m) continue;
+    // an end that falls between two nodes belongs to the one before it
+    const at = (o, end) => {
+      const [n, start] = nodes.findLast(([, from]) => (end ? from < o : from <= o));
+      return [n, o - start];
+    };
+    const r = new Range();
+    r.setStart(...at(m.index));
+    r.setEnd(...at(m.index + m[0].length, true));
+    return r;
+  }
+}
+
+// Light them up: each branch's words in this session with the way into it,
+// and the words this session itself came from with the way back.
+function light() {
+  for (const old of document.querySelectorAll('#col .sq')) old.remove();
+  const marks = new Highlight();
+  const me = byId(st.cur);
+  const spots = st.sessions
+    .filter((s) => s.parent === st.cur && s.excerpt && !s.archived)
+    .map((s) => [s, '↗ ']);
+  if (me?.excerpt && byId(me.parent)) spots.push([{ ...byId(me.parent), excerpt: me.excerpt }, '↑ ']);
+  for (const [to, arrow] of spots) {
+    const r = findIn(to.excerpt);
+    if (!r) continue;
+    marks.add(r);
+    const end = r.cloneRange();
+    end.collapse(false);
+    end.insertNode(
+      h(
+        'span',
+        { className: 'sq', onclick: () => open(to.id, '', arrow === '↑ ' && to.excerpt) },
+        h('span', { className: 'dot ' + to.state }),
+        arrow + to.title
+      )
+    );
+  }
+  CSS.highlights.set('quest', marks);
+}
+
+// Select something cc wrote and the bar offers to branch on it.
+const bar = $('#askbar');
+let picked = null;
+function hideBar() {
+  bar.hidden = true;
+  $('#ask-in').value = '';
+  CSS.highlights.delete('pick');
+  picked = null;
+}
+$('#col').addEventListener('mouseup', () =>
+  setTimeout(() => {
+    const sel = getSelection();
+    const text = sel.toString().trim();
+    if (!text || !byId(st.cur) || !sel.anchorNode.parentElement?.closest('.turn .md')) return;
+    picked = { range: sel.getRangeAt(0).cloneRange(), text: text.slice(0, 1000) };
+    bar.hidden = false;
+    const r = picked.range.getBoundingClientRect();
+    const below = r.bottom + 8 + bar.offsetHeight < innerHeight;
+    bar.style.left = Math.max(8, Math.min(r.left, innerWidth - bar.offsetWidth - 8)) + 'px';
+    bar.style.top = (below ? r.bottom + 8 : r.top - bar.offsetHeight - 8) + 'px';
+  })
+);
+document.addEventListener('mousedown', (e) => bar.contains(e.target) || hideBar());
+// typing in the bar takes the selection away; the words stay lit
+$('#ask-in').onfocus = () => picked && CSS.highlights.set('pick', new Highlight(picked.range));
+$('#ask-in').onkeydown = (e) => {
+  if (e.key === 'Escape') hideBar();
+  if (e.key === 'Enter' && !e.isComposing) $('#ask-go').click();
+};
+$('#ask-go').onclick = async () => {
+  const excerpt = picked.text;
+  const question = $('#ask-in').value.trim();
+  const parent = st.cur;
+  hideBar();
+  await open(crypto.randomUUID(), parent);
+  void say(`Re “${excerpt}”: ${question || 'tell me more about this.'}`, {
+    excerpt,
+    name: (question || excerpt).slice(0, 60),
+  });
+};
 
 // ---------- doing ----------
 async function loadList() {
   Object.assign(st, await api('/api/sessions'));
   renderList();
   renderHead();
+  light();
 }
 
-async function open(id, fork = '') {
+async function open(id, fork = '', spot = '') {
   const moved = id !== st.cur;
   if (moved) {
     Object.assign(st, { cur: id, fork, turns: [], live: null, stream: '', asking: [], refs: [] });
@@ -379,6 +477,7 @@ async function open(id, fork = '') {
   });
   renderHead();
   renderSession(moved);
+  if (spot) findIn(spot)?.startContainer.parentElement.scrollIntoView({ block: 'center' });
 }
 const fresh = (fork = '') => {
   void open(crypto.randomUUID(), fork);
@@ -390,13 +489,8 @@ const act = guard(async (path, body) => {
   await loadList();
 });
 
-const send = guard(async () => {
-  if (working()) return api('/api/interrupt', { id: st.cur });
-  const text = input.value.trim();
-  if (!text) return;
+const say = guard(async (text, more = {}) => {
   const refs = st.refs.filter((r) => text.includes('@' + r.title));
-  input.value = '';
-  grow();
   st.turns.push({
     role: 'user',
     blocks: [{ kind: 'text', text }],
@@ -406,11 +500,19 @@ const send = guard(async () => {
   renderHead();
   renderSession(true);
   const id = st.cur;
-  await api('/api/send', { id, text, fork: st.fork, refs: refs.map((r) => r.id) }).catch((e) => {
+  await api('/api/send', { id, text, fork: st.fork, refs: refs.map((r) => r.id), ...more }).catch((e) => {
     if (id === st.cur) st.live = null;
     void open(id);
     throw e;
   });
+});
+const send = guard(() => {
+  if (working()) return api('/api/interrupt', { id: st.cur });
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  grow();
+  return say(text);
 });
 
 const compact = guard(async (id) => {

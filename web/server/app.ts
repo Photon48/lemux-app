@@ -32,7 +32,13 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 // archived: hidden from the list. replaced: a session a tiny copy took the
 // place of (original → copy); the original stays on disk and is never shown.
 // parent: the session a branch was forked from.
-type Store = { archived: string[]; replaced: Record<string, string>; parent: Record<string, string> };
+// marks: the words a branch was started from, by branch.
+type Store = {
+  archived: string[];
+  replaced: Record<string, string>;
+  parent: Record<string, string>;
+  marks: Record<string, string>;
+};
 const STORE = path.join(LEMUX_DIR, 'app.json');
 function load(): Store {
   let saved: Partial<Store> = {};
@@ -41,7 +47,7 @@ function load(): Store {
   } catch {
     /* first run */
   }
-  return { archived: [], replaced: {}, parent: {}, ...saved };
+  return { archived: [], replaced: {}, parent: {}, marks: {}, ...saved };
 }
 function save(change: (s: Store) => void) {
   const s = load();
@@ -111,7 +117,7 @@ function list() {
           mtime: m.mtime,
           state: S.stateOf(id) ?? 'idle',
           archived: st.archived.includes(id),
-          ...(parent && parent !== id ? { parent } : {}),
+          ...(parent && parent !== id ? { parent, excerpt: st.marks[id] } : {}),
         },
       ];
     })
@@ -166,6 +172,7 @@ function compact(id: string): Promise<string> {
         save((s) => {
           s.replaced[id] = copy;
           if (s.parent[id]) s.parent[copy] = s.parent[id];
+          if (s.marks[id]) s.marks[copy] = s.marks[id];
           if (s.archived.includes(id)) s.archived.push(copy);
         });
         resolve(copy);
@@ -257,7 +264,12 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     const fresh = !fs.existsSync(fileOf(id));
     const fork = fresh && isId(b.fork) && fs.existsSync(fileOf(b.fork)) ? b.fork : '';
     const refs = (Array.isArray(b.refs) ? b.refs : []).filter(isId).map(reference).filter(Boolean);
-    if (fork) save((s) => (s.parent[id] = fork));
+    const excerpt = str(b.excerpt).slice(0, 1000);
+    if (fork)
+      save((s) => {
+        s.parent[id] = fork;
+        if (excerpt) s.marks[id] = excerpt;
+      });
     void S.run({
       sid: id,
       dir: DIR,
@@ -267,7 +279,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       ...(fork ? { fork: { parent: fork } } : fresh ? { fresh: true } : {}),
     })
       // a branch starts as a copy, name included: name it for what it was asked
-      .then(() => fork && rename(id, text.slice(0, 60)))
+      .then(() => fork && rename(id, (str(b.name) || text).replace(/\s+/g, ' ').slice(0, 60)))
       .catch((e: unknown) => broadcast({ type: 'error', sid: id, message: String(e) }));
     return json(res, 200, { ok: true });
   }
@@ -315,6 +327,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       for (const x of all) {
         delete s.replaced[x];
         delete s.parent[x];
+        delete s.marks[x];
       }
     });
     return json(res, 200, { ok: true });

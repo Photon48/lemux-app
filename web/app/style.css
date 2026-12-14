@@ -10,6 +10,8 @@
   --ok: #2e8b57;
   --warn: #c98a12;
   --bad: #c4433a;
+  --mark: #ffe9a8;
+  --mark-ink: #6b4d00;
   --add: #e3f4e8;
   --del: #fbe6e4;
   --body: 'IBM Plex Sans', -apple-system, 'Segoe UI', sans-serif;
@@ -25,6 +27,8 @@
     --ink-2: #94a3b3;
     --accent: #5fc9c2;
     --accent-soft: #163a38;
+    --mark: #5a4710;
+    --mark-ink: #ffd978;
     --add: #15321f;
     --del: #3a1b19;
     color-scheme: dark;
@@ -712,4 +716,52 @@ summary {
 .md li:has(> input[type='checkbox']) {
   list-style: none;
   margin-left: -1.2em;
+}
+
+/* highlights: the words a branch started from, and the bar that starts one */
+::highlight(quest),
+::highlight(pick) {
+  background: var(--mark);
+  color: var(--mark-ink);
+}
+.sq {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 260px;
+  margin: 0 4px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font: 500 11.5px/1.6 var(--body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--mark);
+  color: var(--mark-ink);
+  vertical-align: 1px;
+  cursor: pointer;
+  user-select: none;
+}
+.sq:hover {
+  outline: 1px solid var(--mark-ink);
+}
+.askbar {
+  position: fixed;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  width: min(420px, 90vw);
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--mark-ink);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.askbar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  padding: 2px 6px;
 }
