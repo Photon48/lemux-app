@@ -384,7 +384,10 @@ function serveStatic(res: http.ServerResponse, pathname: string) {
   if (!lib && !insideDir(file, PUBLIC)) return void res.writeHead(403).end();
   fs.readFile(file, (err, data) => {
     if (err) return void res.writeHead(404).end('not found');
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
+    res.writeHead(200, {
+      'content-type': MIME[path.extname(file)] || 'application/octet-stream',
+      'cache-control': 'no-cache', // a reload always gets the page as it is on disk
+    });
     res.end(data);
   });
 }

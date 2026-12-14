@@ -722,6 +722,7 @@ function pickSession(anchor, query = '') {
       },
     ])
   );
+  $('#menu').firstChild?.classList.add('on');
 }
 // "/" at the start of the box: every command a session here can run, built-ins first
 let commands;
@@ -729,7 +730,7 @@ async function pickCommand(query) {
   const all = await allCommands();
   const q = query.toLowerCase();
   if (input.value !== '/' + query) return; // the person has typed on
-  const rank = (c) => (c.name.startsWith(q) ? 0 : 2) + (c.builtin ? 0 : 1);
+  const rank = (c) => (c.name === q ? -1 : c.name.startsWith(q) ? 0 : 2) + (c.builtin ? 0 : 1);
   menu(
     input,
     all
@@ -744,6 +745,8 @@ async function pickCommand(query) {
         },
       ])
   );
+  for (const b of $('#menu').children) b.dataset.runs = 1;
+  $('#menu').firstChild?.classList.add('on');
 }
 function grow() {
   input.style.height = 'auto';
@@ -758,11 +761,25 @@ input.addEventListener('input', () => {
   else if (slash) void pickCommand(slash[1]);
   else $('#menu').hidden = true;
 });
+// With a menu open under the box: arrows move, Tab takes the lit item, Esc
+// closes. Enter takes it too, and a command then runs at once, as in the CLI.
 input.addEventListener('keydown', (e) => {
+  const m = $('#menu');
+  const lit = !m.hidden && m.querySelector('.on');
+  if (lit && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault();
+    const next = e.key === 'ArrowDown' ? lit.nextSibling || m.firstChild : lit.previousSibling || m.lastChild;
+    lit.classList.remove('on');
+    next.classList.add('on');
+    return next.scrollIntoView({ block: 'nearest' });
+  }
+  if (e.key === 'Escape') return void (m.hidden = true);
+  if (lit && e.key === 'Tab') return (e.preventDefault(), lit.click());
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   e.preventDefault();
-  if (!$('#menu').hidden) $('#menu').firstChild.click();
-  else if (!working()) void send();
+  if (lit) lit.click();
+  if (lit && !lit.dataset.runs) return; // a session is only put in the message
+  if (!working()) void send();
 });
 $('#send').onclick = send;
 $('#new').onclick = () => fresh();

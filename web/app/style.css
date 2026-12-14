@@ -656,7 +656,8 @@ summary {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.menu button:hover {
+.menu button:hover,
+.menu button.on {
   background: var(--bg);
 }
 .menu button.danger {
