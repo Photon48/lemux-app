@@ -48,7 +48,14 @@ let view = new URLSearchParams(location.search).get('view') === 'web' ? 'web' : 
 document.body.dataset.view = view;
 const byId = (id) => st.sessions.find((s) => s.id === id);
 const folder = () => st.dir.split('/').pop() || st.dir;
-const STATES = { busy: 'working', waiting: 'needs you', done: 'finished', error: 'stopped', idle: 'idle' };
+const STATES = {
+  busy: 'working',
+  waiting: 'needs you',
+  done: 'finished',
+  error: 'stopped',
+  open: 'open',
+  idle: 'idle',
+};
 const input = $('#in');
 const scroller = $('#scroll');
 const liveBox = h('div');
@@ -273,10 +280,13 @@ function renderList() {
         onclick: () => open(s.id),
       },
       h('span', {
-        className: 'dot ' + (s.live ? 'done' : s.state),
-        title: s.live ? 'its terminal is running' : '',
+        // working, needs you, finished: what cc is doing. open: its CLI is up here, and quiet.
+        className: 'dot ' + (s.state !== 'idle' ? s.state : s.live ? 'open' : 'idle'),
+        title: s.state !== 'idle' ? STATES[s.state] : s.live ? 'open here, not working' : '',
       }),
       h('span', { className: 'name', textContent: s.title, title: s.title }),
+      s.where &&
+        h('small', { className: 'where', textContent: s.where, title: `working in the ${s.where} worktree` }),
       h('button', {
         className: 'more',
         textContent: '⋯',
@@ -345,9 +355,10 @@ function renderHead() {
       onclick: () => s && rename(s),
     })
   );
-  const running = view === 'terminal' && (s?.live || cli?.id === st.cur);
-  $('#pill').className = 'pill ' + (running ? 'done' : state);
-  $('#pill-text').textContent = running ? 'running' : STATES[state];
+  const shown =
+    state !== 'idle' ? state : view === 'terminal' && (s?.live || cli?.id === st.cur) ? 'open' : 'idle';
+  $('#pill').className = 'pill ' + shown;
+  $('#pill-text').textContent = STATES[shown];
   $('#compact').hidden = !s;
   $('#terminal').hidden = view === 'terminal';
   for (const b of $('#view').children) b.classList.toggle('on', b.dataset.view === view);
@@ -1170,7 +1181,9 @@ const wanted = location.hash.slice(1);
 const first = byId(wanted) ? wanted : st.sessions.find((s) => !s.archived)?.id || crypto.randomUUID();
 // Opening the page must not start a CLI on a session by itself: that session
 // may be open in a terminal somewhere else. One already running here is come back to.
-if (view === 'web' || byId(first)?.live || !st.sessions.length) void open(first);
+// (?attach#id goes straight to a session by id, listed or not: a way back to a CLI that is running)
+if (wanted && new URLSearchParams(location.search).has('attach')) void open(wanted);
+else if (view === 'web' || byId(first)?.live || !st.sessions.length) void open(first);
 else
   $('#cli-body').replaceChildren(
     h('p', { className: 'empty', textContent: 'Pick a session on the left, or start a new one.' })

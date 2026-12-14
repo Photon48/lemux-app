@@ -887,3 +887,14 @@ body[data-view='terminal'] .compose {
   background: var(--accent-soft);
   color: var(--accent);
 }
+
+/* a CLI that is up but quiet: a ring, not a lit dot */
+.dot.open,
+.pill.open .dot {
+  border-color: var(--ok);
+}
+.row .where {
+  flex: none;
+  color: var(--ink-2);
+  font-size: 11px;
+}

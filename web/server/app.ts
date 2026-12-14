@@ -26,7 +26,26 @@ const FILES = path.join(DIR, '.lemux', 'files');
 const TINIFY =
   process.env.TINIFY_CLAUDE || path.join(os.homedir(), '.claude', 'skills', 'tinify-claude', 'tinify-claude');
 
-const fileOf = (id: string) => path.join(HOME, `${id}.jsonl`);
+// A session that moves into one of this folder's git worktrees takes its
+// transcript along, into the worktree's own folder: those count as ours too.
+const WORKTREES = `${munge(DIR)}--claude-worktrees-`;
+let homesAt = 0;
+let homesNow = [HOME];
+function homes(): string[] {
+  if (Date.now() - homesAt < 2000) return homesNow;
+  homesAt = Date.now();
+  try {
+    const trees = fs.readdirSync(PROJECTS).filter((n) => n.startsWith(WORKTREES));
+    homesNow = [HOME, ...trees.map((n) => path.join(PROJECTS, n))];
+  } catch {
+    homesNow = [HOME];
+  }
+  return homesNow;
+}
+const fileOf = (id: string) =>
+  homes()
+    .map((h) => path.join(h, `${id}.jsonl`))
+    .find((f) => fs.existsSync(f)) ?? path.join(HOME, `${id}.jsonl`);
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
@@ -62,8 +81,45 @@ function save(change: (s: Store) => void) {
 
 // ---------- the list ----------
 const firstSaid = (f: string) => textOf(turns(f, true).find((t) => t.role === 'user')?.blocks ?? [])[0] ?? '';
-type Meta = { id: string; title: string; mtime: number; size: number };
+type Meta = {
+  id: string;
+  title: string;
+  mtime: number; // the file's
+  size: number;
+  at: number; // when something was last said, which is what the list goes by
+  open: boolean; // the last thing said is not the end of a turn: cc was, or is, at work
+  cwd: string; // where the session was last working
+};
 const metas = new Map<string, Meta>();
+
+// Where things stand at the end of a transcript: when the conversation last
+// moved, and whether it stopped mid-turn. Bookkeeping records do not count.
+function ending(text: string): { at: number; open: boolean } {
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0 && i > lines.length - 400; i--) {
+    const l = lines[i];
+    if (!/^\{"(parentUuid|type)"/.test(l) || !/"type":"(user|assistant|system)"/.test(l)) continue;
+    try {
+      const r = JSON.parse(l) as {
+        type?: string;
+        subtype?: string;
+        isSidechain?: boolean;
+        timestamp?: string;
+        message?: { stop_reason?: string | null; content?: unknown };
+      };
+      if (r.isSidechain || (r.type === 'system' && r.subtype !== 'local_command')) continue;
+      const said = JSON.stringify(r.message?.content ?? '').slice(0, 200);
+      const open =
+        r.type === 'assistant'
+          ? r.message?.stop_reason !== 'end_turn'
+          : r.type === 'user' && !/Request interrupted by user|<command-name>|<local-command-/.test(said);
+      return { at: Date.parse(r.timestamp || '') || 0, open };
+    } catch {
+      /* half-written line */
+    }
+  }
+  return { at: 0, open: false };
+}
 
 // A session's name: the one the person gave it, else the one Claude Code gave
 // it, else the opening of its first prompt. Null when nothing was ever said.
@@ -77,9 +133,10 @@ function meta(id: string): Meta | null {
   }
   const hit = metas.get(id);
   if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit;
+  const text = fs.readFileSync(f, 'utf8');
   let custom = '';
   let ai = '';
-  for (const m of fs.readFileSync(f, 'utf8').matchAll(/^.*"type":"(?:custom|ai)-title".*$/gm)) {
+  for (const m of text.matchAll(/^.*"type":"(?:custom|ai)-title".*$/gm)) {
     try {
       const r = JSON.parse(m[0]) as { customTitle?: string; aiTitle?: string };
       custom = r.customTitle || custom;
@@ -90,44 +147,79 @@ function meta(id: string): Meta | null {
   }
   const title = custom || ai || firstSaid(f).replace(/\s+/g, ' ').slice(0, 60);
   if (!title) return null;
-  const m = { id, title, mtime: st.mtimeMs, size: st.size };
+  const end = ending(text);
+  let cwd = '';
+  try {
+    cwd = JSON.parse(`"${[...text.matchAll(/"cwd":"((?:[^"\\]|\\.)*)"/g)].pop()?.[1] ?? ''}"`) as string;
+  } catch {
+    /* an odd path: the folder itself will do */
+  }
+  const m = { id, title, mtime: st.mtimeMs, size: st.size, at: end.at || st.mtimeMs, open: end.open, cwd };
   metas.set(id, m);
   return m;
 }
+// the folder a session's CLI must be started in to find it again
+const cwdOf = (id: string) => {
+  const cwd = meta(id)?.cwd;
+  return cwd && fs.existsSync(cwd) ? cwd : DIR;
+};
+// cc is at work: its turn is unfinished and it last said or did something in the last few
+// minutes (an old unfinished turn in a file that was merely reopened is not work)
+const atWork = (m: Meta) => m.open && Date.now() - m.at < 10 * 60_000;
 
 function list() {
   const st = load();
-  let names: string[] = [];
-  try {
-    names = fs.readdirSync(HOME);
-  } catch {
-    /* no session was ever run here */
-  }
-  const ids = names.filter((n) => n.endsWith('.jsonl')).map((n) => n.slice(0, -6));
+  const ids = new Set(
+    homes().flatMap((h) => {
+      try {
+        return fs
+          .readdirSync(h)
+          .filter((n) => n.endsWith('.jsonl'))
+          .map((n) => n.slice(0, -6));
+      } catch {
+        return []; // no session was ever run here
+      }
+    })
+  );
   const now = (id: string) => {
-    while (st.replaced[id]) id = st.replaced[id];
+    while (st.replaced[id] && ids.has(st.replaced[id])) id = st.replaced[id];
     return id;
   };
-  return ids
-    .filter((id) => !st.replaced[id])
+  const rows = [...ids]
+    .filter((id) => now(id) === id) // an original is out of sight for as long as its tiny copy exists
     .flatMap((id) => {
       const m = meta(id);
       if (!m) return [];
       const parent = st.parent[id] ? now(st.parent[id]) : '';
+      const where = path.basename(path.dirname(fileOf(id)));
+      const ours = S.stateOf(id);
       return [
         {
           id,
           title: m.title,
-          mtime: m.mtime,
-          state: S.stateOf(id) ?? 'idle',
+          mtime: m.at,
+          state: ours && ours !== 'idle' ? ours : atWork(m) ? 'busy' : 'idle',
           archived: st.archived.includes(id),
-          live: clis.has(id), // its CLI is running
+          live: clis.has(id), // its CLI is open here
           file: fileOf(id),
+          ...(where.startsWith(WORKTREES) ? { where: where.slice(WORKTREES.length) } : {}),
           ...(parent && parent !== id ? { parent, excerpt: st.marks[id] } : {}),
         },
       ];
-    })
-    .sort((a, b) => b.mtime - a.mtime);
+    });
+  // a CLI opened on a new session has no transcript until something is said
+  for (const id of clis.keys())
+    if (!ids.has(id))
+      rows.push({
+        id,
+        title: 'new session',
+        mtime: Date.now(),
+        state: 'idle',
+        archived: false,
+        live: true,
+        file: '',
+      });
+  return rows.sort((a, b) => b.mtime - a.mtime);
 }
 
 // ---------- actions ----------
@@ -151,7 +243,7 @@ function rename(id: string, name: string) {
 // Gone from the list, recoverable from the Trash where there is one.
 function remove(id: string) {
   const trash = path.join(os.homedir(), '.Trash');
-  for (const p of [fileOf(id), path.join(HOME, id)]) {
+  for (const p of [fileOf(id), fileOf(id).slice(0, -6)]) {
     if (!fs.existsSync(p)) continue;
     if (fs.existsSync(trash)) fs.renameSync(p, path.join(trash, `${Date.now()}-${path.basename(p)}`));
     else fs.rmSync(p, { recursive: true });
@@ -341,7 +433,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       });
     void S.run({
       sid: id,
-      dir: DIR,
+      dir: cwdOf(id),
       prompt: [...refs, text].join('\n\n'),
       display: text,
       plain: true,
@@ -584,14 +676,18 @@ server.on('upgrade', (req, socket, head) => {
       name: 'xterm-256color',
       cols: Number(q.get('cols')) || 100,
       rows: Number(q.get('rows')) || 30,
-      cwd: DIR,
+      cwd: cwdOf(id),
       env: process.env,
     };
     if (q.get('run') === 'compact') return compactIn(ws, id, size);
     const again = clis.has(id);
     const cli = cliFor(id, size, q);
     cli.sockets.add(ws);
-    ws.on('close', () => cli.sockets.delete(ws));
+    ws.on('close', () => {
+      cli.sockets.delete(ws);
+      // nobody is looking and nothing was ever said in it: not worth keeping running
+      if (!cli.sockets.size && !fs.existsSync(fileOf(id))) closeCli(id);
+    });
     ws.on('message', (raw) => {
       const m = keys(raw);
       if (m.d) cli.term.write(m.d);
