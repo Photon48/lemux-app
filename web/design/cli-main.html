@@ -87,7 +87,7 @@ body.v-B .row .live { display: inline-flex; }
 
 /* ---- the terminal: dark whatever the theme, edge to edge ---- */
 .termwrap { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #0d1117; border-top: 1px solid var(--line); }
-.term { margin: 0; height: 100%; overflow: hidden; color: #e6edf3; font: 12.5px/1.55 var(--mono); padding: 12px 14px; white-space: pre; }
+.term { margin: 0 auto; width: min(80ch, 100%); box-sizing: content-box; height: 100%; overflow: hidden; color: #e6edf3; font: 12.5px/1.55 var(--mono); padding: 12px 14px; white-space: pre; }
 .term b { font-weight: 600; }
 .term .p { color: #8b949e; font-weight: 700; }
 .term .g { color: #3fb950; }
