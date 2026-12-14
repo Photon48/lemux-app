@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>lemux</title>
+    <link rel="stylesheet" href="/vendor/xterm.css" />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
@@ -29,6 +30,7 @@
         <div class="nav">
           <div class="crumbs" id="crumbs"></div>
           <span class="pill" id="pill"><span class="dot"></span><span id="pill-text"></span></span>
+          <button class="act" id="terminal">Terminal</button>
           <button class="act" id="compact">Compact</button>
         </div>
         <div class="scroll" id="scroll"><div class="col" id="col"></div></div>
@@ -48,6 +50,12 @@
     <div class="menu" id="menu" hidden></div>
     <div class="askbar" id="askbar" hidden>
       <input id="ask-in" placeholder="Ask cc about this…" /><button class="send" id="ask-go">Branch</button>
+    </div>
+    <div class="modal" id="term" hidden>
+      <div class="sheet term">
+        <div class="term-head"><span id="term-title"></span><button id="term-x">Done</button></div>
+        <div id="term-body"></div>
+      </div>
     </div>
     <div class="modal" id="modal" hidden>
       <div class="sheet">

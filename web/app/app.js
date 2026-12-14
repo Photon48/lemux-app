@@ -120,13 +120,20 @@ function withRefs(text, ctx = []) {
 
 function turnEl(t) {
   const who = (name) => h('div', { className: 'who', textContent: name });
-  if (t.role === 'user')
-    return h(
+  if (t.role === 'user') {
+    const text = t.blocks.map((b) => b.text || '').join('\n\n');
+    // a message that is in the transcript can be gone back to and rewritten
+    const again =
+      t.uuid &&
+      h('button', { className: 'again', textContent: 'Rewrite', onclick: () => rewrite(t, text, el) });
+    const el = h(
       'div',
       { className: 'turn user' },
       who('you'),
-      h('div', { className: 'txt' }, withRefs(t.blocks.map((b) => b.text || '').join('\n\n'), t.ctx))
+      h('div', { className: 'txt' }, withRefs(text, t.ctx), again)
     );
+    return el;
+  }
   const body = h('div', { className: 'txt' });
   const arts = new Map();
   let steps = null;
@@ -506,14 +513,116 @@ const say = guard(async (text, more = {}) => {
     throw e;
   });
 });
-const send = guard(() => {
+const send = guard(async () => {
   if (working()) return api('/api/interrupt', { id: st.cur });
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
   grow();
+  $('#menu').hidden = true;
   if (/^\/(clear|new|reset)\b/.test(text)) return fresh(); // here, a clean slate is a new session
+  if (await needsTerminal(text)) return terminal(text);
   return say(text);
+});
+
+// Go back to a message and say it differently: the conversation carries on
+// from just before it, and what followed is left behind.
+function rewrite(t, text, el) {
+  if (working()) return toast('cc is still working');
+  const box = h('textarea', { value: text, rows: Math.min(12, text.split('\n').length + 1) });
+  const go = guard(async () => {
+    const said = box.value.trim();
+    if (!said) return;
+    const k = st.turns.indexOf(t);
+    if (k === 0)
+      await open(crypto.randomUUID()); // the very first message: a session of its own
+    else st.turns = st.turns.slice(0, k);
+    await say(said, k === 0 ? {} : { at: t.uuid });
+  });
+  box.onkeydown = (e) => {
+    if (e.key === 'Escape') renderSession();
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) (e.preventDefault(), void go());
+  };
+  el.lastChild.replaceChildren(
+    box,
+    h(
+      'div',
+      { className: 'tools' },
+      h('span', { textContent: 'what came after this message will be left behind' }),
+      h('button', { textContent: 'Cancel', onclick: () => renderSession() }),
+      h('button', { className: 'send', textContent: 'Send', onclick: go })
+    )
+  );
+  box.focus();
+}
+
+// ---------- the terminal ----------
+// Commands that are screens in the CLI (/plugin, a bare /mcp, /model, /config)
+// cannot be answered as text, so they open the real claude on this session.
+const SCREENS = ['mcp', 'model', 'config'];
+const allCommands = () =>
+  (commands ??= api('/api/commands')
+    .then((all) => [
+      ...all,
+      ...(all.some((c) => c.name === 'plugin')
+        ? []
+        : [
+            {
+              name: 'plugin',
+              about: 'Manage plugins · opens the terminal',
+              builtin: true,
+              aliases: ['plugins'],
+            },
+          ]),
+    ])
+    .catch(() => []));
+async function needsTerminal(text) {
+  const [, name, rest] = /^\/(\S+)\s*([\s\S]*)$/.exec(text) || [];
+  const all = name ? await allCommands() : [];
+  if (!all.length) return false;
+  const known = all.find((c) => c.name === name || c.aliases?.includes(name));
+  return !known || known.about?.includes('opens the terminal') || (!rest && SCREENS.includes(known.name));
+}
+let closeTerminal = () => {};
+const terminal = guard(async (ask = '') => {
+  const id = st.cur;
+  if (working()) return toast('cc is still working');
+  if (st.fork && !byId(id)) return toast('Ask the branch something first');
+  const [{ Terminal }, { FitAddon }] = await Promise.all([
+    import('/vendor/xterm.mjs'),
+    import('/vendor/addon-fit.mjs'),
+  ]);
+  $('#term-title').textContent = `Terminal · ${byId(id)?.title || 'new session'}`;
+  $('#term').hidden = false;
+  const x = new Terminal({
+    fontFamily: 'ui-monospace, Menlo, monospace',
+    fontSize: 13,
+    cursorBlink: true,
+    theme: { background: '#0d1117', foreground: '#e6edf3' },
+  });
+  const fit = new FitAddon();
+  x.loadAddon(fit);
+  x.open($('#term-body'));
+  fit.fit();
+  const ws = new WebSocket(
+    `ws://${location.host}/api/term?id=${id}&cols=${x.cols}&rows=${x.rows}&cmd=${encodeURIComponent(ask)}`
+  );
+  const refit = () => fit.fit();
+  ws.onmessage = (m) => x.write(m.data);
+  x.onData((d) => ws.send(JSON.stringify({ d })));
+  x.onResize((size) => ws.readyState === 1 && ws.send(JSON.stringify({ r: [size.cols, size.rows] })));
+  addEventListener('resize', refit);
+  // Done, or claude exiting on its own: back to the conversation, read again from the transcript
+  closeTerminal = () => {
+    closeTerminal = () => {};
+    removeEventListener('resize', refit);
+    ws.close();
+    x.dispose();
+    $('#term').hidden = true;
+    void loadList().then(() => id === st.cur && open(id));
+  };
+  ws.onclose = () => closeTerminal();
+  x.focus();
 });
 
 const compact = guard(async (id) => {
@@ -617,7 +726,7 @@ function pickSession(anchor, query = '') {
 // "/" at the start of the box: every command a session here can run, built-ins first
 let commands;
 async function pickCommand(query) {
-  const all = await (commands ??= api('/api/commands').catch(() => []));
+  const all = await allCommands();
   const q = query.toLowerCase();
   if (input.value !== '/' + query) return; // the person has typed on
   const rank = (c) => (c.name.startsWith(q) ? 0 : 2) + (c.builtin ? 0 : 1);
@@ -658,6 +767,8 @@ input.addEventListener('keydown', (e) => {
 $('#send').onclick = send;
 $('#new').onclick = () => fresh();
 $('#compact').onclick = () => void compact(st.cur);
+$('#terminal').onclick = () => void terminal();
+$('#term-x').onclick = () => closeTerminal();
 $('#modal-x').onclick = () => ($('#modal').hidden = true);
 $('#at').onclick = (e) => {
   e.stopPropagation();

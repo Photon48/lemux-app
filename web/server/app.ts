@@ -11,7 +11,9 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LEMUX_DIR } from './tree.js';
-import { PROJECTS, munge, turns, textOf, toolSummary, clipInput } from './transcript.js';
+import { PROJECTS, munge, turns, textOf, toolSummary, clipInput, resumePointBefore } from './transcript.js';
+import { WebSocketServer } from 'ws';
+import * as pty from 'node-pty';
 import * as S from './sessions.js';
 import { PermissionReplySchema } from './schemas.js';
 import { insideDir } from './paths.js';
@@ -232,7 +234,8 @@ S.onEvent((e) =>
 );
 
 // asked once, when the person first types "/"
-let commands: Promise<{ name: string; about: string; hint: string; builtin: boolean }[]> | undefined;
+let commands:
+  Promise<{ name: string; about: string; hint: string; aliases: unknown[]; builtin: boolean }[]> | undefined;
 const slashCommands = () =>
   (commands ??= S.supportedCommands(DIR)
     .then((all) =>
@@ -242,6 +245,7 @@ const slashCommands = () =>
           name: c.name,
           about: c.description.replace(/\s+/g, ' ').slice(0, 110),
           hint: c.argumentHint,
+          aliases: 'aliases' in c && Array.isArray(c.aliases) ? c.aliases : [],
           builtin: 'builtin' in c && c.builtin === true,
         }))
     )
@@ -284,6 +288,9 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     if (S.isLive(id)) return json(res, 409, { error: 'this session is still working' });
     const fresh = !fs.existsSync(fileOf(id));
     const fork = fresh && isId(b.fork) && fs.existsSync(fileOf(b.fork)) ? b.fork : '';
+    // a rewritten message: carry on from just before the old one, which stays behind in the file
+    const at = !fresh && isId(b.at) ? resumePointBefore(fileOf(id), new Set([b.at])) : undefined;
+    if (at === null) return json(res, 400, { error: 'that message is where the session starts' });
     const refs = (Array.isArray(b.refs) ? b.refs : []).filter(isId).map(reference).filter(Boolean);
     const excerpt = str(b.excerpt).slice(0, 1000);
     if (fork)
@@ -297,6 +304,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       prompt: [...refs, text].join('\n\n'),
       display: text,
       plain: true,
+      ...(at ? { resumeAt: at } : {}),
       ...(fork ? { fork: { parent: fork } } : fresh ? { fresh: true } : {}),
     })
       // a branch starts as a copy, name included: name it for what it was asked
@@ -359,14 +367,21 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
 };
+const VENDOR: Record<string, string | undefined> = {
+  '/vendor/marked.js': 'marked/lib/marked.esm.js',
+  '/vendor/xterm.mjs': '@xterm/xterm/lib/xterm.mjs',
+  '/vendor/xterm.css': '@xterm/xterm/css/xterm.css',
+  '/vendor/addon-fit.mjs': '@xterm/addon-fit/lib/addon-fit.mjs',
+};
 function serveStatic(res: http.ServerResponse, pathname: string) {
-  const file =
-    pathname === '/vendor/marked.js'
-      ? path.join(HERE, '..', 'node_modules', 'marked', 'lib', 'marked.esm.js')
-      : path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname);
-  if (pathname !== '/vendor/marked.js' && !insideDir(file, PUBLIC)) return void res.writeHead(403).end();
+  const lib = VENDOR[pathname];
+  const file = lib
+    ? path.join(HERE, '..', 'node_modules', lib)
+    : path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname);
+  if (!lib && !insideDir(file, PUBLIC)) return void res.writeHead(403).end();
   fs.readFile(file, (err, data) => {
     if (err) return void res.writeHead(404).end('not found');
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
@@ -389,6 +404,62 @@ const server = http.createServer((req, res) => {
   api(req, res, pathname).catch((e: unknown) =>
     json(res, 500, { error: e instanceof Error ? e.message : String(e) })
   );
+});
+
+// ---------- the terminal ----------
+// Some commands (/plugin, /mcp, the pickers) exist only as terminal screens.
+// For those the page gets the real thing: claude itself in a pty, on the same
+// session, started the way `cc` starts it. Closing the sheet ends it.
+const wss = new WebSocketServer({ noServer: true });
+const HELPER = path.join(
+  HERE,
+  '../node_modules/node-pty/prebuilds',
+  `${process.platform}-${process.arch}`,
+  'spawn-helper'
+);
+server.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url || '/', 'http://localhost');
+  const id = url.searchParams.get('id');
+  const ask = url.searchParams.get('cmd');
+  if (!trusted(req) || url.pathname !== '/api/term' || !isId(id) || S.isLive(id)) return socket.destroy();
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    try {
+      fs.chmodSync(HELPER, 0o755); // node-pty ships it without the execute bit
+    } catch {
+      /* built from source: no prebuilt helper */
+    }
+    const term = pty.spawn(
+      S.CLAUDE_BIN,
+      [
+        '--dangerously-skip-permissions',
+        fs.existsSync(fileOf(id)) ? '--resume' : '--session-id',
+        id,
+        ...(ask ? [ask] : []),
+      ],
+      {
+        name: 'xterm-256color',
+        cols: Number(url.searchParams.get('cols')) || 100,
+        rows: Number(url.searchParams.get('rows')) || 30,
+        cwd: DIR,
+        env: process.env,
+      }
+    );
+    term.onData((d) => ws.send(d));
+    term.onExit(() => ws.close());
+    ws.on('close', () => term.kill());
+    ws.on('message', (raw) => {
+      try {
+        const m = JSON.parse(Buffer.isBuffer(raw) ? raw.toString() : '') as {
+          d?: string;
+          r?: [number, number];
+        };
+        if (m.d) term.write(m.d);
+        if (m.r) term.resize(m.r[0], m.r[1]);
+      } catch {
+        /* not ours */
+      }
+    });
+  });
 });
 
 // One server per folder: if this folder's is already up, just show it.

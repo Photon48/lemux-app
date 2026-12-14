@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 // the claude the terminal runs, not the copy bundled with the SDK
-const CLAUDE_BIN =
+export const CLAUDE_BIN =
   process.env.LEMUX_CLAUDE ||
   (() => {
     try {
