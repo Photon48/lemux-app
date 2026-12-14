@@ -264,11 +264,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     const text = str(b.text).trim();
     if (!id || !text) return json(res, 400, { error: 'nothing to send' });
     if (S.isLive(id)) return json(res, 409, { error: 'this session is still working' });
+    // a rewritten message: carry on from just before the old one, which stays behind in the file
+    const at = isId(b.at) ? resumePointBefore(fileOf(id), new Set([b.at])) : undefined;
+    // the session's first message, stopped before cc answered: the session starts over
+    if (at === null && b.restart) remove(id);
+    else if (at === null) return json(res, 400, { error: 'that message is where the session starts' });
     const fresh = !fs.existsSync(fileOf(id));
     const fork = fresh && isId(b.fork) && fs.existsSync(fileOf(b.fork)) ? b.fork : '';
-    // a rewritten message: carry on from just before the old one, which stays behind in the file
-    const at = !fresh && isId(b.at) ? resumePointBefore(fileOf(id), new Set([b.at])) : undefined;
-    if (at === null) return json(res, 400, { error: 'that message is where the session starts' });
     const refs = (Array.isArray(b.refs) ? b.refs : []).filter(isId).map(reference).filter(Boolean);
     const excerpt = str(b.excerpt).slice(0, 1000);
     if (fork)

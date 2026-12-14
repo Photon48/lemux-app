@@ -107,6 +107,9 @@ const artLink = (a, card) =>
 
 const reEsc = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const said = (t) => t.blocks.map((b) => b.text || '').join('\n\n');
+const stopped = (t) => t.role === 'user' && said(t).startsWith('[Request interrupted by user'); // the CLI's own note
+
 // "@name" in a message, shown as the chip it was sent as
 function withRefs(text, ctx = []) {
   const names = ctx.filter((c) => c.scope === 'ref' && c.session).map((c) => c.session);
@@ -121,7 +124,14 @@ function withRefs(text, ctx = []) {
 function turnEl(t) {
   const who = (name) => h('div', { className: 'who', textContent: name });
   if (t.role === 'user') {
-    const text = t.blocks.map((b) => b.text || '').join('\n\n');
+    const text = said(t);
+    if (stopped(t))
+      return h(
+        'div',
+        { className: 'turn' },
+        who(''),
+        h('div', { className: 'empty', textContent: 'Stopped' })
+      );
     // a message that is in the transcript can be gone back to and rewritten
     const again =
       t.uuid &&
@@ -467,7 +477,7 @@ async function loadList() {
 async function open(id, fork = '', spot = '') {
   const moved = id !== st.cur;
   if (moved) {
-    Object.assign(st, { cur: id, fork, turns: [], live: null, stream: '', asking: [], refs: [] });
+    Object.assign(st, { cur: id, fork, turns: [], live: null, stream: '', asking: [], refs: [], redo: null });
     history.replaceState(null, '', '#' + id);
     renderList();
     renderHead();
@@ -503,18 +513,54 @@ const say = guard(async (text, more = {}) => {
     blocks: [{ kind: 'text', text }],
     ctx: refs.map((r) => ({ session: r.title.replace(/"/g, "'"), scope: 'ref' })),
   });
-  Object.assign(st, { live: { blocks: [] }, refs: [] });
+  const redo = st.redo; // a message taken back after an early stop is replaced, not followed
+  Object.assign(st, { live: { blocks: [] }, refs: [], sent: text, redo: null });
   renderHead();
   renderSession(true);
   const id = st.cur;
-  await api('/api/send', { id, text, fork: st.fork, refs: refs.map((r) => r.id), ...more }).catch((e) => {
+  const body = { id, text, fork: st.fork, refs: refs.map((r) => r.id), ...redo, ...more };
+  await api('/api/send', body).catch((e) => {
     if (id === st.cur) st.live = null;
     void open(id);
     throw e;
   });
 });
+// Esc, or Stop. Stopped before cc said or did anything, the message comes
+// back into the box to be changed, as in the CLI, and is dropped from the
+// conversation: the next one is sent from just before it.
+const stop = guard(() => {
+  st.early = !!st.live && !st.live.blocks.length && !st.stream;
+  return api('/api/interrupt', { id: st.cur });
+});
+function takeBack() {
+  if (!st.early) return;
+  st.early = false;
+  const k = st.turns.findLastIndex((t) => t.role === 'user' && !stopped(t));
+  if (k >= 0 && said(st.turns[k]) === st.sent) {
+    st.redo = { at: st.turns[k].uuid, restart: k === 0 };
+    st.turns = st.turns.slice(0, k);
+    renderSession(true);
+  }
+  input.value = st.sent;
+  grow();
+  input.focus();
+}
+document.addEventListener(
+  'keydown',
+  (e) => {
+    // Esc first closes whatever is open over the conversation; only then does it stop cc
+    const busyElsewhere =
+      !$('#menu').hidden ||
+      !bar.hidden ||
+      !$('#term').hidden ||
+      (e.target !== input && e.target.matches?.('input, textarea'));
+    if (e.key === 'Escape' && !busyElsewhere && working()) void stop();
+  },
+  true
+);
+
 const send = guard(async () => {
-  if (working()) return api('/api/interrupt', { id: st.cur });
+  if (working()) return stop();
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
@@ -855,7 +901,7 @@ new EventSource('/api/events').onmessage = (m) => {
   else if (e.type === 'permission_resolved') st.asking = st.asking.filter((a) => a.reqId !== e.reqId);
   else if (e.type === 'error') toast(e.message, 5000);
   else if (e.type === 'result')
-    return void open(st.cur); // the transcript is the truth
+    return void open(st.cur).then(takeBack); // the transcript is the truth
   else return;
   renderHead();
   renderLive();

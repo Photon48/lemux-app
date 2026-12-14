@@ -42,7 +42,7 @@ cd your-project && lemux-app       # the first run installs the node deps
 - `@name` in a message points the session at another session's transcript file.
 - Select words in an answer to branch on them; the words stay lit, with the way into the branch.
 - `/` lists the slash commands. Ones that are terminal screens (`/plugin`, a bare `/mcp`, `/model`, `/config`) open the real `claude` in a sheet.
-- **Rewrite** on one of your messages goes back to it: the conversation carries on from there.
+- **Rewrite** on one of your messages goes back to it: the conversation carries on from there. Esc stops cc; stopped before it answered, your message comes back into the box.
 - Artifacts a session published to claude.ai are listed with their links.
 
 App state (archive, branch parents, replaced originals) is in `~/.lemux/app.json`.
