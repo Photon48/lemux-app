@@ -41,6 +41,8 @@ const st = {
   stream: '',
   asking: [],
   refs: [],
+  branches: [],
+  branch: localStorage.getItem('lemux-app:branch') || '', // the one the list is showing
 };
 let showOld = false;
 // terminal: the working area is the real claude CLI. web: the conversation drawn by the page.
@@ -56,6 +58,305 @@ const STATES = {
   open: 'open',
   idle: 'idle',
 };
+
+// ---------- branches ----------
+// A branch is a git branch in a folder of its own. The list shows one branch
+// at a time; the switcher above it goes across, and so does the map.
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const icon = () =>
+  h('span', {
+    className: 'bi',
+    innerHTML:
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.25a2.25 2.25 0 1 1 3 2.122V6A2.5 2.5 0 0 1 10 8.5H6a1 1 0 0 0-1 1v1.128a2.251 2.251 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.5 0v1.836A2.493 2.493 0 0 1 6 7h4a1 1 0 0 0 1-1v-.628A2.25 2.25 0 0 1 9.5 3.25Zm-6 0a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm8.25-.75a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5ZM4.25 12a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Z"/></svg>',
+  });
+const def = () => st.branches.find((b) => b.def) || { name: '' };
+const hasBranches = () => st.branches.length > 1 || !!def().name; // a folder that is not in git has none
+const onBranch = (name) => st.sessions.filter((s) => s.branch === name && !s.archived);
+// started on this branch and moved to another: this one keeps a way to where they went
+const movedFrom = (name) => st.sessions.filter((s) => !s.archived && s.from === name && s.branch !== name);
+const dotOf = (s) => (s.state !== 'idle' ? s.state : s.live ? 'open' : 'idle');
+const stateOf = (name) =>
+  ['busy', 'waiting', 'open'].find((k) => onBranch(name).some((s) => dotOf(s) === k)) || 'idle';
+const done = (b) => b.merged || b.gone;
+function ago(t) {
+  const d = Math.round((midnight(Date.now()) - midnight(t)) / 864e5);
+  return d < 1 ? 'today' : d < 2 ? 'yesterday' : `${d} days ago`;
+}
+function summary(b) {
+  const out = movedFrom(b.name).length;
+  if (b.def)
+    return `default · ${plural(onBranch(b.name).length, 'session')}${out ? ` · ${out} moved out to branches` : ''}`;
+  if (b.gone) return 'its folder was removed';
+  if (b.merged) return `merged into ${def().name}`;
+  const changed = b.changed ? `${plural(b.changed, 'file')} changed` : 'clean';
+  return `${b.ahead} ahead · ${b.behind} behind ${def().name} · ${changed}`;
+}
+function go(name) {
+  showMap(false);
+  st.branch = name;
+  localStorage.setItem('lemux-app:branch', name);
+  renderList();
+  renderHead();
+}
+// the row someone was just sent to
+function flash(id) {
+  const row = document.querySelector(`#tree [data-id="${id}"]`);
+  row?.closest('details')?.setAttribute('open', '');
+  row?.classList.add('flash');
+  row?.scrollIntoView({ block: 'nearest' });
+}
+
+// The switcher: every branch, the way GitHub lists them. Merged ones can be deleted.
+const drop = $('#bdrop');
+const hideDrop = () => (drop.hidden = true);
+function branchRow(b) {
+  const ss = onBranch(b.name);
+  const tag = b.def ? 'default' : b.gone ? 'removed' : b.merged ? 'merged' : '';
+  const el = h(
+    'div',
+    {
+      className: `brow${b.name === st.branch ? ' cur' : ''}${done(b) ? ' mg' : ''}`,
+      onclick: () => go(b.name),
+    },
+    h('span', { className: 'dot ' + stateOf(b.name) }),
+    h(
+      'span',
+      { className: 'n' },
+      icon(),
+      ' ' + b.name,
+      tag && h('span', { className: 'btag', textContent: tag })
+    ),
+    done(b)
+      ? deleteBranch(b, 'delete')
+      : h('span', {
+          className: 'w',
+          textContent: plural(ss.length, 'session') + (ss[0] ? ' · ' + ago(ss[0].mtime) : ''),
+        }),
+    h('span'),
+    h('span', {
+      className: 'ds',
+      textContent: ss[0]?.title || (b.def ? 'the project folder' : 'no sessions yet'),
+    }),
+    h('span', {
+      className: 'ct',
+      textContent: b.def || done(b) ? '' : `${b.ahead} ahead · ${b.behind} behind`,
+    })
+  );
+  el.dataset.f = `${b.name} ${ss[0]?.title || ''}`.toLowerCase();
+  return el;
+}
+const deleteBranch = (b, label) =>
+  h('button', {
+    className: 'bdel',
+    textContent: label,
+    title: 'The branch and its folder go; its sessions are archived',
+    onclick: (e) => {
+      e.stopPropagation();
+      sure(e.currentTarget, 'sure?', () => {
+        hideDrop();
+        if (st.branch === b.name) go(def().name);
+        void act('/api/branch/delete', { name: b.name });
+      });
+    },
+  });
+function showDrop() {
+  const find = h('input', {
+    className: 'bfind',
+    placeholder: 'Find a branch…',
+    autocomplete: 'off',
+    oninput: () => {
+      for (const r of drop.querySelectorAll('.brow'))
+        r.hidden = !r.dataset.f.includes(find.value.trim().toLowerCase());
+    },
+    onkeydown: (e) => {
+      if (e.key === 'Escape') hideDrop();
+      if (e.key === 'Enter') drop.querySelector('.brow:not([hidden])')?.click();
+    },
+  });
+  const name = h('input', {
+    className: 'bfind',
+    placeholder: 'Name the new branch, then Enter',
+    autocomplete: 'off',
+    onkeydown: guard(async (e) => {
+      if (e.key === 'Escape') hideDrop();
+      if (e.key !== 'Enter' || !name.value.trim()) return;
+      const made = await api('/api/branch', { name: name.value });
+      await loadList();
+      go(made.name);
+      hideDrop();
+    }),
+  });
+  const add = h('button', {
+    className: 'bnew',
+    textContent: '+ new branch…',
+    title: `A git branch in a folder of its own, cut from ${def().name}`,
+    onclick: () => (add.replaceWith(name), name.focus()),
+  });
+  const merged = st.branches.filter(done);
+  drop.replaceChildren(
+    find,
+    ...st.branches.filter((b) => !done(b)).map(branchRow),
+    ...(merged.length
+      ? [h('div', { className: 'bsep', textContent: 'Merged' }), ...merged.map(branchRow)]
+      : []),
+    add,
+    h('button', { className: 'bnew all', textContent: 'View all branches', onclick: () => showMap(true) })
+  );
+  drop.hidden = false;
+  find.focus();
+}
+$('#bwrap').onclick = (e) => {
+  e.stopPropagation(); // what is clicked in it may be gone by the time the page hears of the click
+  if (e.target.closest('#bsw')) return drop.hidden ? showDrop() : hideDrop();
+  if (e.target.closest('.brow, .all')) hideDrop();
+};
+document.addEventListener('click', hideDrop);
+
+// The map: every branch as a lane hanging off the session that moved into it.
+function showMap(on) {
+  if (on === !!document.body.dataset.map) return;
+  if (on) document.body.dataset.map = 1;
+  else delete document.body.dataset.map;
+  renderHead();
+  renderMap();
+  if (!on) dispatchEvent(new Event('resize')); // the terminal takes its size again
+}
+function renderMap() {
+  if (!document.body.dataset.map) return;
+  const into = (s) => void open(s.id).then(() => flash(s.id));
+  const card = (s, kind = '') => {
+    const el = h(
+      'div',
+      {
+        className: 'mcard ' + kind,
+        title: kind === 'fwd' ? `moved to ${s.branch}` : s.title,
+        onclick: () => into(s),
+      },
+      kind === 'fwd'
+        ? h('span', { className: 'arr', textContent: '→' })
+        : h('span', { className: 'dot ' + dotOf(s) }),
+      h('span', { className: 't', textContent: s.title })
+    );
+    el.dataset.id = s.id;
+    return el;
+  };
+  // Lanes: the busiest branches first, merged ones last. The cards sessions left behind run the
+  // other way, so the top lane hangs off the card furthest right and no line crosses a lane.
+  const newest = (b) => onBranch(b.name)[0]?.mtime ?? 0;
+  const others = st.branches.filter((b) => !b.def).sort((a, b) => done(a) - done(b) || newest(b) - newest(a));
+  const rank = (s) => others.findIndex((b) => b.name === s.branch);
+  const lane = (b) => {
+    const ss = onBranch(b.name);
+    const roots = ss.filter((s) => !ss.some((p) => p.id === s.parent));
+    const below = (s) => ss.filter((k) => k.parent === s.id).flatMap((k) => [k, ...below(k)]);
+    const quiet = ss[0] ? Math.floor((Date.now() - ss[0].mtime) / 864e5) : 0;
+    const el = h(
+      'div',
+      {
+        className: `mlane${b.def ? '' : ' br'}${stateOf(b.name) === 'busy' ? ' busy' : ''}${quiet >= 3 || done(b) ? ' stale' : ''}`,
+      },
+      h(
+        'div',
+        { className: 'ml', title: b.path, onclick: () => go(b.name) },
+        h(
+          'div',
+          { className: 'n' },
+          h('span', { className: 'dot ' + stateOf(b.name) }),
+          icon(),
+          ' ' + b.name
+        ),
+        h('div', {
+          className: 'ds',
+          textContent: b.def ? plural(ss.length, 'session') : ss[0]?.title || 'no sessions yet',
+        }),
+        h(
+          'div',
+          {},
+          (b.def
+            ? ['default']
+            : b.gone
+              ? ['removed']
+              : b.merged
+                ? ['merged']
+                : [`${b.ahead} ahead · ${b.behind} behind`, b.changed ? `${b.changed} changed` : 'clean']
+          ).map((t) => h('span', { className: 'mbadge', textContent: t }))
+        ),
+        done(b)
+          ? h('div', { className: 'mnote' }, deleteBranch(b, 'delete branch'))
+          : quiet >= 3 && h('div', { className: 'mnote', textContent: `nothing for ${quiet} days` })
+      ),
+      h(
+        'div',
+        { className: 'mcards' },
+        movedFrom(b.name)
+          .sort((x, y) => rank(y) - rank(x))
+          .map((s) => card(s, 'fwd')),
+        roots.slice(0, 5).map((s) =>
+          h(
+            'div',
+            { className: 'mstack' },
+            card(s),
+            below(s).map((k) => card(k, 'kid'))
+          )
+        ),
+        roots.length > 5 && h('span', { className: 'mrest', textContent: `+${roots.length - 5} more` })
+      )
+    );
+    const first = ss.findLast((s) => s.from); // the session the branch was made for
+    Object.assign(
+      el.dataset,
+      first ? { from: first.id, label: `${first.title} moved here · started on ${first.from}` } : {}
+    );
+    return el;
+  };
+  $('#bmap').replaceChildren(
+    h(
+      'div',
+      { className: 'bmapin' },
+      h('h1', { textContent: `Branches of ${folder()}` }),
+      h('p', {
+        className: 'lede',
+        textContent: `Each branch lives in a folder of its own. A session starts on ${def().name}, a branch is made for its spec, and the session moves there. Click to go.`,
+      }),
+      lane(def()),
+      others.map(lane)
+    )
+  );
+  joinLanes();
+}
+// an elbow from under the card a session left behind to the lane it moved to
+function joinLanes() {
+  const map = $('#bmap .bmapin');
+  if (!map) return;
+  for (const old of map.querySelectorAll('.mconn, .mlab')) old.remove();
+  const at = map.getBoundingClientRect();
+  const pairs = [...map.querySelectorAll('.mlane[data-from]')]
+    .map((lane) => [lane, map.querySelector(`.mcard.fwd[data-id="${lane.dataset.from}"]`)])
+    .filter(([, src]) => src);
+  // each lane is set in just past the line that feeds it
+  for (const [lane, src] of pairs) {
+    const r = src.getBoundingClientRect();
+    lane.style.marginLeft = r.left + r.width / 2 - at.left - 2 + 'px';
+  }
+  for (const [lane, src] of pairs) {
+    const [r, l] = [src.getBoundingClientRect(), lane.getBoundingClientRect()];
+    const [x, y] = [r.left + r.width / 2 - at.left, r.bottom - at.top];
+    if (l.top - at.top + 22 <= y) continue;
+    const line = h('div', { className: 'mconn' });
+    Object.assign(line.style, {
+      left: x + 'px',
+      top: y + 'px',
+      width: Math.max(0, l.left - at.left - x) + 'px',
+      height: l.top - at.top + 22 - y + 'px',
+    });
+    const label = h('div', { className: 'mlab', textContent: lane.dataset.label });
+    Object.assign(label.style, { left: l.left - at.left + 2 + 'px', top: l.top - at.top - 19 + 'px' });
+    map.append(line, label);
+  }
+}
+addEventListener('resize', joinLanes);
+$('#branches').onclick = () => showMap(!document.body.dataset.map);
+
 const input = $('#in');
 const scroller = $('#scroll');
 const liveBox = h('div');
@@ -269,8 +570,9 @@ try {
 function renderList() {
   // a name being typed in a row is not redrawn from under the person
   if (document.activeElement?.matches?.('#tree input')) return;
-  const live = st.sessions.filter((s) => !s.archived);
-  const old = st.sessions.filter((s) => s.archived);
+  const here = (s) => s.branch === st.branch;
+  const live = st.sessions.filter((s) => !s.archived && here(s));
+  const old = st.sessions.filter((s) => s.archived && here(s));
   const shown = new Set(live.map((s) => s.id));
   const row = (s) => {
     const el = h(
@@ -281,12 +583,10 @@ function renderList() {
       },
       h('span', {
         // working, needs you, finished: what cc is doing. open: its CLI is up here, and quiet.
-        className: 'dot ' + (s.state !== 'idle' ? s.state : s.live ? 'open' : 'idle'),
+        className: 'dot ' + dotOf(s),
         title: s.state !== 'idle' ? STATES[s.state] : s.live ? 'open here, not working' : '',
       }),
       h('span', { className: 'name', textContent: s.title, title: s.title }),
-      s.where &&
-        h('small', { className: 'where', textContent: s.where, title: `working in the ${s.where} worktree` }),
       h('button', {
         className: 'more',
         textContent: '⋯',
@@ -299,16 +599,34 @@ function renderList() {
     el.ondragstart = (e) => e.dataTransfer.setData('application/x-lemux-session', s.id);
     return el;
   };
+  // a session that moved to another branch: a faint row here that leads to it there
+  const moved = (s) => {
+    const el = h(
+      'div',
+      {
+        className: 'row fwd',
+        title: `moved to the branch ${s.branch}`,
+        onclick: () => void open(s.id).then(() => flash(s.id)),
+      },
+      h('span', { className: 'arr', textContent: '→' }),
+      h('span', { className: 'name', textContent: s.title }),
+      h('span', { className: 'bgo' }, '→ ', icon(), ' ' + s.branch)
+    );
+    el.dataset.id = s.id;
+    return el;
+  };
   const kidsOf = (s) => live.filter((k) => k.parent === s.id);
-  const branch = (s) => {
+  const nest = (s) => {
+    if (!here(s)) return moved(s);
     const kids = kidsOf(s);
-    return h('div', {}, row(s), kids.length > 0 && h('div', { className: 'kids' }, kids.map(branch)));
+    return h('div', {}, row(s), kids.length > 0 && h('div', { className: 'kids' }, kids.map(nest)));
   };
   // a tree sits by its newest session; inside a group, newest tree first
   const newest = (s) => Math.max(s.mtime, ...kidsOf(s).map(newest));
-  const size = (s) => 1 + kidsOf(s).reduce((n, k) => n + size(k), 0);
+  const size = (s) => (here(s) ? 1 : 0) + kidsOf(s).reduce((n, k) => n + size(k), 0);
   const byGroup = new Map();
-  for (const s of live.filter((s) => !shown.has(s.parent)).sort((a, b) => newest(b) - newest(a))) {
+  const roots = [...live.filter((s) => !shown.has(s.parent)), ...movedFrom(st.branch)];
+  for (const s of roots.sort((a, b) => newest(b) - newest(a))) {
     const g = dayGroup(newest(s));
     byGroup.set(g, [...(byGroup.get(g) || []), s]);
   }
@@ -318,7 +636,7 @@ function renderList() {
       'details',
       { className: 'group' },
       h('summary', {}, label, h('span', { textContent: ` · ${trees.reduce((n, s) => n + size(s), 0)}` })),
-      trees.map(branch)
+      trees.map(nest)
     );
     // the open session's row is never hidden; that forced open is not the person's choice
     let want = (opened[label] ?? label in OPEN_BY_DEFAULT) || !!d.querySelector('.row.cur');
@@ -331,7 +649,19 @@ function renderList() {
     });
     return d;
   };
+  // the way back for a session that came here from another branch
+  const came = live.findLast((s) => s.from);
   $('#tree').replaceChildren(
+    ...(came
+      ? [
+          h('button', {
+            className: 'bfrom',
+            textContent: `← started on ${came.from}`,
+            title: `“${came.title}” started on ${came.from}`,
+            onclick: () => (go(came.from), flash(came.id)),
+          }),
+        ]
+      : []),
     ...GROUPS.filter(([label]) => byGroup.has(label)).map(group),
     ...(showOld ? old.map(row) : [])
   );
@@ -342,18 +672,36 @@ function renderHead() {
   const s = byId(st.cur);
   const parent = byId(s?.parent || st.fork);
   const state = st.asking.length ? 'waiting' : s && s.state !== 'idle' ? s.state : st.live ? 'busy' : 'idle';
+  const [git, map] = [hasBranches(), !!document.body.dataset.map];
+  const on = s?.branch ?? st.branch;
   $('#project').textContent = folder();
   $('#project').title = st.dir;
+  $('#project').hidden = git;
+  $('#bwrap').hidden = $('#bsum').hidden = $('#branches').hidden = !git;
+  $('#branches').classList.toggle('on', map);
+  $('#bsw').replaceChildren(
+    h('span', { className: 'dot ' + stateOf(st.branch) }),
+    h('span', { className: 'pj', textContent: folder() }),
+    h('span', { className: 'bn' }, icon(), ' ' + st.branch),
+    h('span', { className: 'car', textContent: '▾' })
+  );
+  $('#bsum').textContent = summary(st.branches.find((b) => b.name === st.branch) || def());
+  $('#new').title = git ? `A new session on ${st.branch}` : '';
   $('#crumbs').replaceChildren(
     folder(),
-    ...(parent ? [' › ', h('a', { textContent: parent.title, onclick: () => open(parent.id) })] : []),
-    ' › ',
-    h('span', {
-      className: 'here',
-      textContent: s?.title || (st.fork ? 'new side quest' : 'new session'),
-      title: s ? 'click to rename' : '',
-      onclick: () => s && rename(s),
-    })
+    ...(map
+      ? [' › ', h('span', { className: 'here', textContent: 'Branches' })]
+      : [
+          ...(git ? [' › ', h('a', { onclick: () => go(on) }, icon(), ' ' + on)] : []),
+          ...(parent ? [' › ', h('a', { textContent: parent.title, onclick: () => open(parent.id) })] : []),
+          ' › ',
+          h('span', {
+            className: 'here',
+            textContent: s?.title || (st.fork ? 'new side quest' : 'new session'),
+            title: s ? 'click to rename' : '',
+            onclick: () => s && rename(s),
+          }),
+        ])
   );
   const shown =
     state !== 'idle' ? state : view === 'terminal' && (s?.live || cli?.id === st.cur) ? 'open' : 'idle';
@@ -510,14 +858,29 @@ $('#ask-go').onclick = async () => {
 
 // ---------- doing ----------
 async function loadList() {
-  Object.assign(st, await api('/api/sessions'));
+  const j = { branches: [{ name: '', def: true }], ...(await api('/api/sessions')) }; // a server from before branches sends none
+  // a branch whose folder is gone and whose sessions are all archived is not shown; they count as the default's
+  const kept = j.branches.filter(
+    (b) => !b.gone || j.sessions.some((s) => s.branch === b.name && !s.archived)
+  );
+  for (const s of j.sessions) if (!kept.some((b) => b.name === s.branch)) s.branch = j.branches[0].name;
+  Object.assign(st, j, { branches: kept });
+  // the list follows the open session when cc moves it to another branch
+  const me = byId(st.cur);
+  if (me && st.on !== undefined && me.branch !== st.on) st.branch = me.branch;
+  st.on = me?.branch ?? st.on;
+  if (!kept.some((b) => b.name === st.branch)) st.branch = def().name;
   renderList();
   renderHead();
+  renderMap();
   light();
 }
 
 async function open(id, fork = '', spot = '') {
   const moved = id !== st.cur;
+  showMap(false);
+  st.on = byId(id)?.branch;
+  if (st.on !== undefined && st.on !== st.branch) go(st.on);
   if (moved) {
     Object.assign(st, { cur: id, fork, turns: [], live: null, stream: '', asking: [], refs: [], behind: 0 });
     history.replaceState(null, '', '#' + id);
@@ -561,7 +924,7 @@ const say = guard(async (text, more = {}) => {
   renderHead();
   renderSession(true);
   const id = st.cur;
-  const body = { id, text, fork: st.fork, refs: refs.map((r) => r.id), ...more };
+  const body = { id, text, fork: st.fork, branch: st.branch, refs: refs.map((r) => r.id), ...more };
   await api('/api/send', body).catch((e) => {
     if (id === st.cur) st.live = null;
     void open(id);
@@ -734,7 +1097,10 @@ async function showCli(id) {
       )
     );
   };
-  Object.assign(mine, await connect($('#cli-body'), { id, fork: st.fork, ...start }, gone));
+  Object.assign(
+    mine,
+    await connect($('#cli-body'), { id, fork: st.fork, branch: st.branch, ...start }, gone)
+  );
   if (cli !== mine) return mine.close(); // the person moved on while it was starting
   mine.x.parser.registerOscHandler(52, copied);
   mine.x.onWriteParsed(() => {
@@ -930,15 +1296,11 @@ function sessionMenu(s, e) {
     [
       'Delete',
       (btn) =>
-        sure(
-          btn,
-          quests ? `Trash it and its ${quests} side quest${quests > 1 ? 's' : ''}?` : 'Move to Trash?',
-          () => {
-            void act('/api/delete', { id: s.id }).then(() => {
-              if (s.id === st.cur) fresh();
-            });
-          }
-        ),
+        sure(btn, quests ? `Trash it and its ${plural(quests, 'side quest')}?` : 'Move to Trash?', () => {
+          void act('/api/delete', { id: s.id }).then(() => {
+            if (s.id === st.cur) fresh();
+          });
+        }),
       'danger',
     ],
   ]);
@@ -1050,7 +1412,10 @@ $('#arch-older').onclick = (e) => {
       `Older than ${label}`,
       () => {
         const ids = st.sessions
-          .filter((s) => !s.archived && s.id !== st.cur && Date.now() - s.mtime > days * 864e5)
+          .filter(
+            (s) =>
+              !s.archived && s.branch === st.branch && s.id !== st.cur && Date.now() - s.mtime > days * 864e5
+          )
           .map((s) => s.id);
         void act('/api/archive', { ids, on: true }).then(() => toast(`${ids.length} archived`));
       },
@@ -1178,7 +1543,9 @@ for (const b of $('#view').children)
 
 await loadList();
 const wanted = location.hash.slice(1);
-const first = byId(wanted) ? wanted : st.sessions.find((s) => !s.archived)?.id || crypto.randomUUID();
+const first = byId(wanted)
+  ? wanted
+  : st.sessions.find((s) => !s.archived && s.branch === st.branch)?.id || crypto.randomUUID();
 // Opening the page must not start a CLI on a session by itself: that session
 // may be open in a terminal somewhere else. One already running here is come back to.
 // (?attach#id goes straight to a session by id, listed or not: a way back to a CLI that is running)

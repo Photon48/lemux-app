@@ -26,26 +26,92 @@ const FILES = path.join(DIR, '.lemux', 'files');
 const TINIFY =
   process.env.TINIFY_CLAUDE || path.join(os.homedir(), '.claude', 'skills', 'tinify-claude', 'tinify-claude');
 
-// A session that moves into one of this folder's git worktrees takes its
-// transcript along, into the worktree's own folder: those count as ours too.
-const WORKTREES = `${munge(DIR)}--claude-worktrees-`;
-let homesAt = 0;
-let homesNow = [HOME];
-function homes(): string[] {
-  if (Date.now() - homesAt < 2000) return homesNow;
-  homesAt = Date.now();
+// ---------- branches ----------
+// A branch is a git branch in a folder of its own, where a spec gets built
+// (git calls the folder a worktree; here it is simply the branch). The folder
+// the app was started in holds the default one. Claude Code keeps a session's
+// transcript with the folder it works in, so a session is on the branch whose
+// folder its transcript is kept for, and moves when cc moves.
+type Branch = {
+  name: string;
+  path: string; // its folder; none once that has been removed
+  home: string; // where its sessions' transcripts are
+  def?: boolean;
+  gone?: boolean; // the folder was removed; the transcripts are still there
+  merged?: boolean;
+  ahead?: number;
+  behind?: number;
+  changed?: number;
+};
+const KEPT = `${munge(DIR)}--claude-worktrees-`;
+const under = (p: string, dir: string) => p === dir || p.startsWith(dir + path.sep);
+const git = (cwd: string, ...args: string[]) =>
+  new Promise<string>((done, fail) =>
+    execFile('git', ['-C', cwd, ...args], { timeout: 8000 }, (e, out, err) =>
+      e ? fail(new Error(err.trim() || e.message)) : done(out.trim())
+    )
+  );
+let branchesNow: Branch[] = [{ name: '', path: DIR, home: HOME, def: true }];
+let branchesAt = 0;
+let looking: Promise<Branch[]> | undefined;
+const branches = () =>
+  Date.now() - branchesAt < 3000
+    ? branchesNow
+    : (looking ??= look().finally(() => {
+        branchesAt = Date.now();
+        looking = undefined;
+      }));
+async function look(): Promise<Branch[]> {
+  const trees = (await git(DIR, 'worktree', 'list', '--porcelain').catch(() => ''))
+    .split('\n\n')
+    .map((t) => ({
+      path: /^worktree (.+)$/m.exec(t)?.[1] ?? '',
+      name: /^branch refs\/heads\/(.+)$/m.exec(t)?.[1] ?? '',
+    }))
+    .filter((t) => t.path && fs.existsSync(t.path));
+  const mine = trees.filter((t) => under(DIR, t.path)).sort((a, b) => b.path.length - a.path.length)[0];
+  const def: Branch = { name: mine?.name ?? '', path: DIR, home: HOME, def: true };
+  const base = await git(DIR, 'rev-parse', 'HEAD').catch(() => '');
+  const others = await Promise.all(
+    trees
+      .filter((t) => t !== mine)
+      .map(async (t): Promise<Branch> => {
+        const [count, dirty, log] = await Promise.all([
+          git(t.path, 'rev-list', '--left-right', '--count', `${base}...HEAD`).catch(() => ''),
+          git(t.path, 'status', '--porcelain').catch(() => ''),
+          t.name ? git(DIR, 'reflog', 'show', '--format=%gs', t.name, '--').catch(() => '') : '',
+        ]);
+        const [behind = 0, ahead = 0] = count.split(/\s+/).map(Number);
+        const changed = dirty ? dirty.split('\n').length : 0;
+        return {
+          name: t.name || path.basename(t.path),
+          path: t.path,
+          home: path.join(PROJECTS, munge(t.path)),
+          ahead,
+          behind,
+          changed,
+          // work was committed on it once and none of it is its own any more: it went into the default branch
+          merged: !ahead && !changed && log.split('\n').length > 1,
+        };
+      })
+  );
+  let kept: string[] = [];
   try {
-    const trees = fs.readdirSync(PROJECTS).filter((n) => n.startsWith(WORKTREES));
-    homesNow = [HOME, ...trees.map((n) => path.join(PROJECTS, n))];
+    kept = fs.readdirSync(PROJECTS).filter((n) => n.startsWith(KEPT));
   } catch {
-    homesNow = [HOME];
+    /* no session was ever run on this machine */
   }
-  return homesNow;
+  const gone = kept
+    .map((n) => path.join(PROJECTS, n))
+    .filter((home) => !others.some((b) => b.home === home))
+    .map((home): Branch => ({ name: path.basename(home).slice(KEPT.length), path: '', home, gone: true }));
+  return (branchesNow = [def, ...others, ...gone]);
 }
 const fileOf = (id: string) =>
-  homes()
-    .map((h) => path.join(h, `${id}.jsonl`))
-    .find((f) => fs.existsSync(f)) ?? path.join(HOME, `${id}.jsonl`);
+  branchesNow.map((b) => path.join(b.home, `${id}.jsonl`)).find((f) => fs.existsSync(f)) ??
+  path.join(HOME, `${id}.jsonl`);
+const branchOf = (id: string) =>
+  branchesNow.find((b) => b.home === path.dirname(fileOf(id))) ?? branchesNow[0];
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
@@ -88,7 +154,7 @@ type Meta = {
   size: number;
   at: number; // when something was last said, which is what the list goes by
   open: boolean; // the last thing said is not the end of a turn: cc was, or is, at work
-  cwd: string; // where the session was last working
+  born: string; // the folder the session started in
 };
 const metas = new Map<string, Meta>();
 
@@ -148,21 +214,26 @@ function meta(id: string): Meta | null {
   const title = custom || ai || firstSaid(f).replace(/\s+/g, ' ').slice(0, 60);
   if (!title) return null;
   const end = ending(text);
-  let cwd = '';
+  let born = '';
   try {
-    cwd = JSON.parse(`"${[...text.matchAll(/"cwd":"((?:[^"\\]|\\.)*)"/g)].pop()?.[1] ?? ''}"`) as string;
+    born = JSON.parse(`"${/"cwd":"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? ''}"`) as string;
   } catch {
-    /* an odd path: the folder itself will do */
+    /* an odd path: it is taken to have started where it is */
   }
-  const m = { id, title, mtime: st.mtimeMs, size: st.size, at: end.at || st.mtimeMs, open: end.open, cwd };
+  const m = { id, title, mtime: st.mtimeMs, size: st.size, at: end.at || st.mtimeMs, open: end.open, born };
   metas.set(id, m);
   return m;
 }
-// the folder a session's CLI must be started in to find it again
-const cwdOf = (id: string) => {
-  const cwd = meta(id)?.cwd;
-  return cwd && fs.existsSync(cwd) ? cwd : DIR;
-};
+// The folder a session is run in: its branch's, which is where Claude Code
+// looks for it. A new one starts where its parent is, or on the branch asked for.
+function cwdFor(id: string, fork?: unknown, branch?: unknown): string {
+  const b = fs.existsSync(fileOf(id))
+    ? branchOf(id)
+    : isId(fork)
+      ? branchOf(fork)
+      : branchesNow.find((x) => x.name === branch);
+  return b?.path && fs.existsSync(b.path) ? b.path : DIR;
+}
 // cc is at work: its turn is unfinished and it last said or did something in the last few
 // minutes (an old unfinished turn in a file that was merely reopened is not work)
 const atWork = (m: Meta) => m.open && Date.now() - m.at < 10 * 60_000;
@@ -170,10 +241,10 @@ const atWork = (m: Meta) => m.open && Date.now() - m.at < 10 * 60_000;
 function list() {
   const st = load();
   const ids = new Set(
-    homes().flatMap((h) => {
+    branchesNow.flatMap((b) => {
       try {
         return fs
-          .readdirSync(h)
+          .readdirSync(b.home)
           .filter((n) => n.endsWith('.jsonl'))
           .map((n) => n.slice(0, -6));
       } catch {
@@ -191,7 +262,11 @@ function list() {
       const m = meta(id);
       if (!m) return [];
       const parent = st.parent[id] ? now(st.parent[id]) : '';
-      const where = path.basename(path.dirname(fileOf(id)));
+      const on = branchOf(id);
+      // it started on one branch and moved to another: the first keeps a way to it
+      const from = branchesNow
+        .filter((b) => b.path && under(m.born, b.path))
+        .sort((a, b) => b.path.length - a.path.length)[0];
       const ours = S.stateOf(id);
       return [
         {
@@ -202,13 +277,14 @@ function list() {
           archived: st.archived.includes(id),
           live: clis.has(id), // its CLI is open here
           file: fileOf(id),
-          ...(where.startsWith(WORKTREES) ? { where: where.slice(WORKTREES.length) } : {}),
+          branch: on.name,
+          ...(from && from !== on ? { from: from.name } : {}),
           ...(parent && parent !== id ? { parent, excerpt: st.marks[id] } : {}),
         },
       ];
     });
   // a CLI opened on a new session has no transcript until something is said
-  for (const id of clis.keys())
+  for (const [id, cli] of clis)
     if (!ids.has(id))
       rows.push({
         id,
@@ -218,6 +294,7 @@ function list() {
         archived: false,
         live: true,
         file: '',
+        branch: (branchesNow.find((b) => b.path === cli.cwd) ?? branchesNow[0]).name,
       });
   return rows.sort((a, b) => b.mtime - a.mtime);
 }
@@ -381,9 +458,15 @@ const slashCommands = () =>
     }));
 
 async function api(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
+  await branches();
   if (req.method === 'GET') {
     if (p === '/api/commands') return json(res, 200, await slashCommands());
-    if (p === '/api/sessions') return json(res, 200, { dir: DIR, sessions: list() });
+    if (p === '/api/sessions')
+      return json(res, 200, {
+        dir: DIR,
+        sessions: list(),
+        branches: branchesNow.map((b) => ({ ...b, home: undefined })),
+      });
     if (p === '/api/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
       res.write('\n');
@@ -433,7 +516,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       });
     void S.run({
       sid: id,
-      dir: cwdOf(id),
+      dir: cwdFor(id, b.fork, b.branch),
       prompt: [...refs, text].join('\n\n'),
       display: text,
       plain: true,
@@ -462,6 +545,38 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       s.archived = s.archived.filter((x) => !ids.includes(x));
       if (b.on) s.archived.push(...ids);
     });
+    return json(res, 200, { ok: true });
+  }
+  if (p === '/api/branch') {
+    // a new branch: a git branch in a folder of its own, where Claude Code puts them too
+    const name = str(b.name).trim().replace(/\s+/g, '-');
+    if (!name) return json(res, 400, { error: 'a branch needs a name' });
+    await git(DIR, 'check-ref-format', '--branch', name);
+    const dir = path.join(DIR, '.claude', 'worktrees', name.replace(/[^\w.-]+/g, '-'));
+    await git(DIR, 'worktree', 'add', '-b', name, dir);
+    // its folder is not one of the default branch's own changes
+    if (!(await git(DIR, 'check-ignore', dir).catch(() => ''))) {
+      const info = path.resolve(DIR, await git(DIR, 'rev-parse', '--git-common-dir'), 'info');
+      fs.mkdirSync(info, { recursive: true });
+      fs.appendFileSync(path.join(info, 'exclude'), '\n.claude/worktrees/\n');
+    }
+    branchesAt = 0;
+    return json(res, 200, { ok: true, name });
+  }
+  if (p === '/api/branch/delete') {
+    // Only one with nothing left to lose: merged, or its folder already gone.
+    // Its sessions are archived, not deleted.
+    const br = branchesNow.find((x) => x.name === b.name && !x.def && (x.merged || x.gone));
+    if (!br) return json(res, 409, { error: 'that branch is not merged yet' });
+    const ids = list()
+      .filter((s) => s.branch === br.name)
+      .map((s) => s.id);
+    if (ids.some((x) => S.isLive(x))) return json(res, 409, { error: 'a session on it is still working' });
+    ids.forEach(closeCli);
+    if (!br.gone) await git(DIR, 'worktree', 'remove', br.path); // git refuses one with changes not committed
+    save((s) => (s.archived = [...new Set([...s.archived, ...ids])]));
+    branchesAt = 0;
+    if (!br.gone) await git(DIR, 'branch', '-d', br.name); // and refuses a branch that is not merged
     return json(res, 200, { ok: true });
   }
   if (p === '/api/term/close') {
@@ -565,7 +680,7 @@ const server = http.createServer((req, res) => {
 // The working area is claude itself: the real CLI in a pty, started the way
 // `cc` starts it, one per session. It keeps running when the page looks at
 // another session or goes away, and the page comes back to it as it left it.
-type Cli = { term: pty.IPty; tail: string; sockets: Set<WebSocket> };
+type Cli = { term: pty.IPty; tail: string; sockets: Set<WebSocket>; cwd: string };
 const clis = new Map<string, Cli>();
 const wss = new WebSocketServer({ noServer: true });
 const HELPER = path.join(
@@ -608,7 +723,7 @@ function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
     ['--dangerously-skip-permissions', ...how, ...(ask ? [ask] : [])],
     size
   );
-  const cli: Cli = { term, tail: '', sockets: new Set() };
+  const cli: Cli = { term, tail: '', sockets: new Set(), cwd: size.cwd };
   term.onData((d) => {
     cli.tail = (cli.tail + d).slice(-300_000);
     for (const ws of cli.sockets) ws.send(d);
@@ -665,7 +780,7 @@ server.on('upgrade', (req, socket, head) => {
   const q = url.searchParams;
   const id = q.get('id');
   if (!trusted(req) || url.pathname !== '/api/term' || !isId(id) || S.isLive(id)) return socket.destroy();
-  wss.handleUpgrade(req, socket, head, (ws) => {
+  const attach = (ws: WebSocket) => {
     try {
       fs.chmodSync(HELPER, 0o755); // node-pty ships it without the execute bit
     } catch {
@@ -676,7 +791,7 @@ server.on('upgrade', (req, socket, head) => {
       name: 'xterm-256color',
       cols: Number(q.get('cols')) || 100,
       rows: Number(q.get('rows')) || 30,
-      cwd: cwdOf(id),
+      cwd: cwdFor(id, q.get('fork'), q.get('branch')),
       env: process.env,
     };
     if (q.get('run') === 'compact') return compactIn(ws, id, size);
@@ -698,7 +813,8 @@ server.on('upgrade', (req, socket, head) => {
     ws.send(cli.tail);
     cli.term.resize(size.cols, size.rows + 1);
     cli.term.resize(size.cols, size.rows);
-  });
+  };
+  void Promise.resolve(branches()).then(() => wss.handleUpgrade(req, socket, head, attach));
 });
 
 // One server per folder: if this folder's is already up, just show it.

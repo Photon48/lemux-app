@@ -12,6 +12,11 @@
       <aside class="side">
         <div class="side-head">
           <span class="brand">lemux</span><span class="project" id="project"></span>
+          <div class="bwrap" id="bwrap" hidden>
+            <button class="bsw" id="bsw" aria-haspopup="true" title="Switch branch"></button>
+            <div class="bdrop" id="bdrop" hidden></div>
+          </div>
+          <div class="bsum" id="bsum" hidden></div>
         </div>
         <div class="sec grow">
           <h2>Sessions <button id="new">+ session</button></h2>
@@ -35,7 +40,9 @@
           >
           <button class="act" id="terminal">Terminal</button>
           <button class="act" id="compact">Compact</button>
+          <button class="act" id="branches" hidden>Branches</button>
         </div>
+        <div id="bmap"></div>
         <div id="cli"><div id="cli-body"></div></div>
         <div class="scroll" id="scroll"><div class="col" id="col"></div></div>
         <div class="compose">

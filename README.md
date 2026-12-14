@@ -38,6 +38,14 @@ conversations drawn by the page instead.
 - New sessions and follow-ups run through the Claude Agent SDK with your
   installed `claude`, with no permission prompts (like
   `claude --dangerously-skip-permissions`).
+- **Branches**: in a git project, a branch is a git branch in a folder of its
+  own (what git calls a worktree, as Claude Code makes them under
+  `.claude/worktrees`). The list shows one branch at a time. The switcher at the
+  top lists them all with how far ahead and behind they are, finds one by name,
+  makes a new one, and deletes a merged one (its sessions are archived).
+  **Branches** in the top bar is the map: every branch as a lane, hanging off
+  the session that moved into it. A session that moved to a branch leaves a
+  faint row behind that leads to it, and its branch has the way back.
 - **Side quest** forks a session with its full context.
 - **Compact** makes a tiny copy with
   [tinify-claude](https://github.com/Photon48/tinify-claude) (installed as the
