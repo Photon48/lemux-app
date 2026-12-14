@@ -567,6 +567,7 @@ const send = guard(async () => {
   grow();
   $('#menu').hidden = true;
   if (/^\/(clear|new|reset)\b/.test(text)) return fresh(); // here, a clean slate is a new session
+  if (/^\/tinify-claude\b/.test(text)) return compact(st.cur); // the same thing the Compact button does
   if (await needsTerminal(text)) return terminal(text);
   return say(text);
 });
@@ -603,31 +604,25 @@ function rewrite(t, text, el) {
 }
 
 // ---------- the terminal ----------
-// Commands that are screens in the CLI (/plugin, a bare /context, /usage, /mcp, /model, /config)
-// cannot be answered as text, so they open the real claude on this session.
-const SCREENS = ['context', 'usage', 'mcp', 'model', 'config'];
+// Claude Code's own commands are pieces of terminal UI in the CLI (/context,
+// /model, /mcp, /plugin…), so they open the real claude on this session. Skills
+// and the folder's own commands are prompts for cc and run in the conversation.
 const allCommands = () =>
   (commands ??= api('/api/commands')
     .then((all) => [
       ...all,
+      // the engine does not list /plugin at all
       ...(all.some((c) => c.name === 'plugin')
         ? []
-        : [
-            {
-              name: 'plugin',
-              about: 'Manage plugins · opens the terminal',
-              builtin: true,
-              aliases: ['plugins'],
-            },
-          ]),
+        : [{ name: 'plugin', about: 'Manage plugins', builtin: true, screen: true, aliases: ['plugins'] }]),
     ])
     .catch(() => []));
 async function needsTerminal(text) {
-  const [, name, rest] = /^\/(\S+)\s*([\s\S]*)$/.exec(text) || [];
+  const name = /^\/(\S+)/.exec(text)?.[1];
   const all = name ? await allCommands() : [];
   if (!all.length) return false;
   const known = all.find((c) => c.name === name || c.aliases?.includes(name));
-  return !known || known.about?.includes('opens the terminal') || (!rest && SCREENS.includes(known.name));
+  return !known || known.screen; // one the engine has never heard of is the CLI's too
 }
 let closeTerminal = () => {};
 const terminal = guard(async (ask = '', { id = st.cur, run = '' } = {}) => {

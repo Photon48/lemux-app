@@ -217,7 +217,10 @@ S.onEvent((e) =>
 
 // asked once, when the person first types "/"
 let commands:
-  Promise<{ name: string; about: string; hint: string; aliases: unknown[]; builtin: boolean }[]> | undefined;
+  | Promise<
+      { name: string; about: string; hint: string; aliases: unknown[]; builtin: boolean; screen: boolean }[]
+    >
+  | undefined;
 const slashCommands = () =>
   (commands ??= S.supportedCommands(DIR)
     .then((all) =>
@@ -229,6 +232,7 @@ const slashCommands = () =>
           hint: c.argumentHint,
           aliases: 'aliases' in c && Array.isArray(c.aliases) ? c.aliases : [],
           builtin: 'builtin' in c && c.builtin === true,
+          screen: c.screen,
         }))
     )
     .catch(() => {

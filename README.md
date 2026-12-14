@@ -41,7 +41,7 @@ cd your-project && lemux-app       # the first run installs the node deps
   week or a month. **Delete** moves the transcript to the Trash.
 - `@name` in a message points the session at another session's transcript file.
 - Select words in an answer to branch on them; the words stay lit, with the way into the branch.
-- `/` lists the slash commands. Ones that are terminal screens (`/plugin`, a bare `/context`, `/usage`, `/mcp`, `/model`, `/config`) open the real `claude` in a sheet.
+- `/` lists the slash commands. Claude Code's own (`/context`, `/model`, `/mcp`, `/plugin`…) open the real `claude` in a sheet; skills and your own commands run in the conversation.
 - **Rewrite** on one of your messages goes back to it: the conversation carries on from there. Esc stops cc; stopped before it answered, your message comes back into the box.
 - Artifacts a session published to claude.ai are listed with their links.
 

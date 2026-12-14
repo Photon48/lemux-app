@@ -30,10 +30,14 @@ export const CLAUDE_BIN =
   })();
 
 // Every slash command a session here can run: built-ins, skills, the folder's
-// own. Asking needs a claude process; this one is given nothing to do and closed.
+// own. Asking needs a claude process, and only one that has been given a
+// prompt says which commands are skills, so it is handed a command that does
+// nothing (a bare /effort prints its usage) and is not saved.
+// screen: Claude Code's own command that is not a skill, which in the CLI is a
+// piece of terminal UI rather than a prompt for the model.
 export async function supportedCommands(dir: string) {
   const q = query({
-    prompt: { [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<never>>(() => {}) }) },
+    prompt: '/effort',
     options: {
       cwd: dir,
       pathToClaudeCodeExecutable: CLAUDE_BIN,
@@ -42,7 +46,15 @@ export async function supportedCommands(dir: string) {
     },
   });
   try {
-    return await q.supportedCommands();
+    for await (const m of q) {
+      if (m.type !== 'system' || m.subtype !== 'init') continue;
+      const skills = new Set(m.skills);
+      return (await q.supportedCommands()).map((c) => ({
+        ...c,
+        screen: 'builtin' in c && c.builtin === true && !skills.has(c.name),
+      }));
+    }
+    return [];
   } finally {
     q.close();
   }
