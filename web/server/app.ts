@@ -828,7 +828,9 @@ function show(port: number) {
     .unref();
 }
 function listen(port: number) {
+  const up = () => show(port);
   server.once('error', (e: NodeJS.ErrnoException) => {
+    server.off('listening', up); // or it would also fire, with this port, when the next one is taken
     if (e.code !== 'EADDRINUSE') throw e;
     fetch(`http://127.0.0.1:${port}/api/sessions`)
       .then((r) => r.json() as Promise<{ dir?: string }>)
@@ -840,6 +842,6 @@ function listen(port: number) {
       })
       .catch(() => process.exit(1));
   });
-  server.listen(port, '127.0.0.1', () => show(port));
+  server.once('listening', up).listen(port, '127.0.0.1');
 }
 listen(Number(process.env.PORT || 4400));
