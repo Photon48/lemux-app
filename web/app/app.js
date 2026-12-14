@@ -260,6 +260,8 @@ try {
 }
 
 function renderList() {
+  // a name being typed in a row is not redrawn from under the person
+  if (document.activeElement?.matches?.('#tree input')) return;
   const live = st.sessions.filter((s) => !s.archived);
   const old = st.sessions.filter((s) => s.archived);
   const shown = new Set(live.map((s) => s.id));

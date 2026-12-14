@@ -22,8 +22,8 @@ browser for the Claude Code sessions of the folder you run it in. Session list
 on the left, one conversation on the right.
 
 ```sh
-git clone <this repo>
-cd <the clone> && ln -s "$PWD/lemux-app" ~/.local/bin/lemux-app
+git clone https://github.com/Photon48/lemux-app
+cd lemux-app && ln -s "$PWD/lemux-app" ~/.local/bin/lemux-app
 cd your-project && lemux-app       # the first run installs the node deps
 ```
 
