@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lemux · the CLI as the working area</title>
+<style>
+/* Proposal: the real claude CLI fills the main column by default; the web view stays behind a switch. */
+:root {
+  --bg: #f3f5f7; --panel: #ffffff; --line: #dde3e8; --ink: #16202a; --ink-2: #5b6b7a;
+  --accent: #0e6f6b; --accent-soft: #e0f0ee; --ok: #2e8b57; --warn: #c98a12; --bad: #c4433a;
+  --mark: #ffe9a8; --mark-ink: #6b4d00;
+  --body: 'IBM Plex Sans', -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #11161b; --panel: #171e25; --line: #2a343e; --ink: #e6ebf0; --ink-2: #94a3b3;
+  --accent: #5fc9c2; --accent-soft: #163a38; --mark: #5a4710; --mark-ink: #ffd978; color-scheme: dark; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 14px/1.5 var(--body); color: var(--ink); background: var(--bg); overflow: hidden; }
+button, textarea, input { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+code { font: 11px var(--mono); }
+
+/* ---- the mockup's own band: variant switch + caption ---- */
+.band { position: fixed; top: 0; left: 0; right: 0; height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; background: var(--bg); border-bottom: 1px dashed var(--line); z-index: 10; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--panel); }
+.seg button { padding: 2px 12px; font-size: 12px; color: var(--ink-2); border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.cap { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+
+/* ---- the app (from web/app/style.css) ---- */
+.app { position: fixed; top: 54px; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: 280px 1fr; }
+.side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.side-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.brand { font-weight: 600; }
+.project { flex: 1; border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sec { padding: 10px 12px 8px; display: flex; flex-direction: column; min-height: 0; border-bottom: 1px solid var(--line); }
+.sec.grow { flex: 1; }
+.sec h2 { margin: 0 0 6px; font: 600 11px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); display: flex; justify-content: space-between; align-items: center; }
+.sec h2 button, .foot button { color: var(--accent); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.foot { display: flex; justify-content: space-between; padding-top: 8px; }
+.foot .muted { color: var(--ink-2); }
+.tree { flex: 1; overflow: auto; }
+.row { display: flex; align-items: center; gap: 7px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.row:hover { background: var(--bg); }
+.row.cur { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .live { flex: none; font-size: 10.5px; color: var(--accent); display: none; align-items: center; gap: 4px; font-weight: 400; }
+body.v-B .row .live { display: inline-flex; }
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--line); }
+.dot.busy { background: var(--accent); border-color: var(--accent); animation: pulse 1.2s infinite; }
+.dot.done { background: var(--ok); border-color: var(--ok); }
+.dot.waiting { background: var(--warn); border-color: var(--warn); }
+@keyframes pulse { 50% { opacity: .3; } }
+.group > summary { padding: 4px 2px; font: 600 11px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); cursor: pointer; margin-top: 4px; }
+.group > summary span { font-weight: 400; }
+.kids { margin-left: 12px; padding-left: 8px; border-left: 1px solid var(--line); }
+.art { list-style: none; margin: 0; padding: 0; }
+.art li { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+.ic { flex: none; width: 22px; height: 22px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font: 500 11px var(--mono); }
+.main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.nav { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.crumbs { display: flex; gap: 6px; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--ink-2); }
+.crumbs .here { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); color: var(--ink-2); }
+.act, .tools button { border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; font-size: 12px; color: var(--ink-2); }
+.act:hover, .tools button:hover { color: var(--ink); background: var(--bg); }
+.mode { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; font-size: 12px; }
+.mode button { padding: 2px 9px; color: var(--ink-2); }
+.mode button + button { border-left: 1px solid var(--line); }
+.mode button.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+
+/* ---- tabs (B) ---- */
+.tabs { display: flex; align-items: stretch; gap: 0; background: var(--bg); border-bottom: 1px solid var(--line); padding: 0 8px; height: 30px; font-size: 12px; overflow: hidden; }
+.tabs .t { display: flex; align-items: center; gap: 7px; padding: 0 10px; max-width: 220px; color: var(--ink-2); border-right: 1px solid var(--line); cursor: pointer; white-space: nowrap; }
+.tabs .t:first-child { border-left: 1px solid var(--line); }
+.tabs .t span.n { overflow: hidden; text-overflow: ellipsis; }
+.tabs .t.on { background: var(--panel); color: var(--ink); font-weight: 500; box-shadow: inset 0 2px 0 var(--accent); }
+.tabs .t .x { color: var(--ink-2); font-size: 13px; padding: 0 2px; line-height: 1; }
+.tabs .plus { padding: 0 10px; color: var(--ink-2); font-size: 15px; }
+
+/* ---- the terminal: dark whatever the theme, edge to edge ---- */
+.termwrap { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #0d1117; border-top: 1px solid var(--line); }
+.term { margin: 0; height: 100%; overflow: hidden; color: #e6edf3; font: 12.5px/1.55 var(--mono); padding: 12px 14px; white-space: pre; }
+.term b { font-weight: 600; }
+.term .p { color: #8b949e; font-weight: 700; }
+.term .g { color: #3fb950; }
+.term .d, .term .box { color: #6e7681; }
+.term .o { color: #e8875a; animation: pulse 1.6s infinite; }
+.term .orange { color: #e8875a; }
+.term .pick { background: #264f78; color: #fff; }
+.term .lit { background: var(--mark); color: var(--mark-ink); border-radius: 2px; }
+.term .sq { font-weight: 500; }
+.term .sq .dot { width: 6px; height: 6px; }
+.term .pline { display: block; position: relative; margin: 0 -6px; padding: 0 6px; border-radius: 4px; }
+.term .pline:hover { background: rgba(110,118,129,.12); }
+.term .acts { position: absolute; right: 6px; top: 0; display: none; gap: 6px; font: 11.5px/1.9 var(--body); }
+.term .pline:hover .acts { display: inline-flex; }
+.term .acts a { color: #5fc9c2; cursor: pointer; padding: 0 8px; border: 1px solid #30363d; border-radius: 999px; background: #161b22; }
+.term .cur { display: inline-block; width: .6em; height: 1.2em; vertical-align: -3px; background: #e6edf3; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.askbar { position: absolute; z-index: 5; display: flex; gap: 6px; width: 380px; padding: 6px; background: var(--panel); border: 1px solid var(--mark-ink); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.35); font-size: 13px; }
+.askbar input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 2px 6px; }
+.askbar button { border: 1px solid var(--accent); background: var(--accent); color: var(--panel); border-radius: 6px; padding: 2px 10px; font-size: 12px; }
+.hint { position: absolute; right: 14px; bottom: 34px; font: 11.5px var(--body); color: var(--ink-2); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+
+/* ---- the web view (C) ---- */
+.web { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.scroll { flex: 1; overflow: auto; padding: 18px 0 30px; }
+.col { max-width: 820px; margin: 0 auto; padding: 0 24px; }
+.turn { display: grid; grid-template-columns: 56px minmax(0, 1fr); margin-bottom: 14px; }
+.who { font: 500 11px var(--mono); color: var(--ink-2); padding-top: 4px; text-transform: uppercase; letter-spacing: .06em; }
+.turn.user .txt { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.md p, .md table { margin: 0 0 .8em; }
+.md table { border-collapse: collapse; display: block; overflow: auto; max-width: 100%; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
+.md th { background: var(--panel); font-weight: 600; }
+.md mark { background: var(--mark); color: var(--mark-ink); border-radius: 2px; }
+.sq { display: inline-flex; align-items: center; gap: 5px; margin: 0 4px; padding: 0 8px; border-radius: 999px; font: 500 11.5px/1.6 var(--body); white-space: nowrap; background: var(--mark); color: var(--mark-ink); vertical-align: 1px; cursor: pointer; }
+.steps { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 7px 12px; margin: 0 0 12px; font-size: 12.5px; color: var(--ink-2); }
+.steps b { color: var(--ink); font-weight: 600; }
+.compose { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 14px 12px; }
+.box { max-width: 820px; margin: 0 auto; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.box textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: none; }
+.tools { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+.tools .send { margin-left: auto; background: var(--accent); color: var(--panel); border-color: var(--accent); padding: 3px 12px; }
+@media (max-width: 800px) { .app { grid-template-columns: 1fr; } .side { display: none; } }
+</style>
+</head>
+<body class="v-A">
+<div class="band">
+  <div class="seg" id="seg"><button data-v="A" class="on">A · Terminal</button><button data-v="B">B · Terminal + tabs</button><button data-v="C">C · Web view</button></div>
+  <div class="cap" id="cap"></div>
+</div>
+
+<div class="app">
+  <aside class="side">
+    <div class="side-head"><span class="brand">lemux</span><span class="project">~/Documents/boat-and-plane</span></div>
+    <div class="sec grow">
+      <h2>Sessions <button>+ session</button></h2>
+      <nav class="tree">
+        <details class="group" open><summary>Today <span>· 3</span></summary>
+          <div class="row cur"><span class="dot busy"></span><span class="name">Hull material and propeller choice</span><span class="live" title="open as a tab">● live</span></div>
+          <div class="kids" id="kids"><div class="row"><span class="dot"></span><span class="name">coaxial above 150 hp?</span></div></div>
+          <div class="row"><span class="dot busy"></span><span class="name">Trailer weight limits</span><span class="live" title="open as a tab">● live</span></div>
+          <div class="row"><span class="dot"></span><span class="name">Paint for aluminium below the waterline</span></div>
+        </details>
+        <details class="group" open><summary>Yesterday <span>· 2</span></summary>
+          <div class="row"><span class="dot done"></span><span class="name">Wet-wing fuel tank</span></div>
+          <div class="row"><span class="dot"></span><span class="name">Wing loading for a two-seater</span></div>
+        </details>
+        <details class="group"><summary>Last week <span>· 6</span></summary>
+          <div class="row"><span class="dot"></span><span class="name">Airfoil shortlist</span></div>
+        </details>
+      </nav>
+      <div class="foot"><button class="muted">show archived (4)</button><button>archive older ▾</button></div>
+    </div>
+    <div class="sec"><h2>Artifacts</h2><ul class="art"><li><span class="ic">A</span><span>Hull comparison</span></li></ul></div>
+  </aside>
+  <main class="main">
+    <div class="nav">
+      <div class="crumbs"><span>boat-and-plane</span><span>›</span><span class="here">Hull material and propeller choice</span></div>
+      <span class="pill"><span class="dot busy"></span>working</span>
+      <div class="mode" id="mode"><button data-m="T" class="on">Terminal</button><button data-m="W">Web</button></div>
+      <button class="act">Compact</button>
+    </div>
+    <div class="tabs" id="tabs" hidden>
+      <div class="t on"><span class="n">Hull material and propeller…</span><button class="x" title="close tab">×</button></div>
+      <div class="t"><span class="dot busy" title="still working"></span><span class="n">Trailer weight limits</span><button class="x" title="close tab">×</button></div>
+      <div class="t"><span class="n">Wet-wing fuel tank</span><button class="x" title="close tab">×</button></div>
+      <button class="plus" title="open a session in a new tab">+</button>
+    </div>
+    <div class="termwrap" id="tw">
+<pre class="term" aria-label="claude CLI on this session">
+ <span class="orange">✻</span> <b>Claude Code</b>                                   <span class="d">~/Documents/boat-and-plane</span>
+   <span class="d">Fable 5.2 · resumed "Hull material and propeller choice"</span>
+
+<span class="pline"><span class="p">&gt;</span> Aluminium or fibreglass for a 5 m fishing boat, and what propeller?<span class="acts"><a>Back to here</a><a>Rewrite</a></span></span>
+<span class="g">⏺</span> Aluminium. It takes <span class="lit">beaching and rocks</span><span class="sq" title="open the branch"><span class="dot busy"></span>↗ coaxial above 150 hp?</span> better, and at 5 m the weight
+  difference is small. Pair it with a <span class="pick" id="pick">single three-blade prop</span> sized to
+  the engine.
+
+  ┌───────────────┬─────────┬────────────────────┐
+  │ <b>Hull</b>          │ <b>Mass</b>    │ <b>Repairs</b>            │
+  ├───────────────┼─────────┼────────────────────┤
+  │ Aluminium 3mm │ ~240 kg │ weld, any yard     │
+  │ Fibreglass    │ ~310 kg │ patch, cures slowly│
+  └───────────────┴─────────┴────────────────────┘
+
+<span class="g">⏺</span> <b>Read</b>(hull-notes.md)
+  <span class="d">⎿  Read 42 lines</span>
+
+<span class="g">⏺</span> <b>Bash</b>(python mass_budget.py)
+  <span class="d">⎿  total 612 kg · reserve buoyancy 1.6×</span>
+
+<span class="p">&gt;</span> Is coaxial worth it above 150 hp?
+
+<span class="o">✽ Weighing gearbox mass against thrust… <span class="d">(12s · esc to interrupt)</span></span>
+
+<span class="box">╭──────────────────────────────────────────────────────────────────────╮</span>
+<span class="box">│</span> <span class="p">&gt;</span> <span class="cur"></span>                                                                 <span class="box">│</span>
+<span class="box">╰──────────────────────────────────────────────────────────────────────╯</span>
+  <span class="d">? for shortcuts                              Fable 5.2 · 38% context</span>
+</pre>
+      <div class="askbar" id="ask"><input id="askq" placeholder="Ask cc about this…"><button id="askgo">Branch</button></div>
+      <div class="hint">drop a file or a session here → its path is typed in</div>
+    </div>
+    <div class="web" id="web" hidden>
+      <div class="scroll"><div class="col">
+        <div class="turn user"><div class="who">you</div><div class="txt">Aluminium or fibreglass for a 5 m fishing boat, and what propeller?</div></div>
+        <div class="turn"><div class="who">cc</div><div class="md">
+          <p>Aluminium. It takes beaching and rocks better, and at 5 m the weight difference is small. Pair it with a <mark>single three-blade prop</mark><span class="sq" title="open the branch">↗ coaxial above 150 hp?</span> sized to the engine.</p>
+          <table><tr><th>Hull</th><th>Mass</th><th>Repairs</th></tr><tr><td>Aluminium 3 mm</td><td>~240 kg</td><td>weld, any yard</td></tr><tr><td>Fibreglass</td><td>~310 kg</td><td>patch, cures slowly</td></tr></table>
+          <div class="steps"><b>Worked through 3 steps</b> · 11 s · show ▾</div>
+        </div></div>
+        <div class="turn user"><div class="who">you</div><div class="txt">Is coaxial worth it above 150 hp?</div></div>
+      </div></div>
+      <div class="compose"><div class="box">
+        <textarea rows="1" placeholder="Ask cc…"></textarea>
+        <div class="tools"><button>@ session</button><button>⤴ attach file</button><span>enter sends · shift+enter newline</span><button class="send">Send</button></div>
+      </div></div>
+    </div>
+  </main>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const CAP = {
+  A: 'Default: the real claude CLI is the working area, with lemux\'s highlights, branch bar and drops layered on top.',
+  B: 'Sessions you open stay running as tabs, so cc keeps working in one while you read another.',
+  C: 'What exists today, kept: reach it with the Terminal | Web switch, or start with <code>lemux-app --web</code>.',
+};
+let v = 'A';
+
+function placeAsk() {
+  const p = $('#pick'), w = $('#tw');
+  if (w.hidden) return;
+  const a = p.getBoundingClientRect(), b = w.getBoundingClientRect();
+  $('#ask').style.left = (a.left - b.left) + 'px';
+  $('#ask').style.top = (a.bottom - b.top + 6) + 'px';
+}
+
+function show() {
+  document.body.className = 'v-' + v;
+  document.querySelectorAll('#seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  document.querySelectorAll('#mode button').forEach((b) => b.classList.toggle('on', (b.dataset.m === 'W') === (v === 'C')));
+  $('#cap').innerHTML = CAP[v];
+  $('#tabs').hidden = v !== 'B';
+  $('#tw').hidden = v === 'C';
+  $('#web').hidden = v !== 'C';
+  placeAsk();
+}
+
+$('#seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; v = b.dataset.v; show(); };
+$('#mode').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; v = b.dataset.m === 'W' ? 'C' : 'A'; show(); };
+$('#tabs').onclick = (e) => {
+  const t = e.target.closest('.t'); if (!t || e.target.closest('.x')) return;
+  document.querySelectorAll('#tabs .t').forEach((x) => x.classList.toggle('on', x === t));
+};
+function branch() {
+  const q = $('#askq').value.trim() || 'tell me more';
+  const pk = $('#pick'), pill = document.createElement('span'), row = document.createElement('div');
+  pk.className = 'lit'; $('#ask').hidden = true;
+  pill.className = 'sq'; pill.innerHTML = '<span class="dot busy"></span>↗ '; pill.append(q);
+  pk.after(pill);
+  row.className = 'row'; row.innerHTML = '<span class="dot busy"></span><span class="name"></span>';
+  row.lastChild.textContent = q; $('#kids').append(row);
+}
+$('#askgo').onclick = branch;
+$('#askq').onkeydown = (e) => { if (e.key === 'Enter') branch(); };
+window.addEventListener('resize', placeAsk);
+show();
+</script>
+</body>
+</html>
