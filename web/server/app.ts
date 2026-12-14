@@ -29,9 +29,10 @@ const TINIFY =
 // ---------- branches ----------
 // A branch is a git branch in a folder of its own, where a spec gets built
 // (git calls the folder a worktree; here it is simply the branch). The folder
-// the app was started in holds the default one. Claude Code keeps a session's
-// transcript with the folder it works in, so a session is on the branch whose
-// folder its transcript is kept for, and moves when cc moves.
+// the app was started in holds the default one. A session is on the branch it
+// last worked in. Where Claude Code files the transcript is no guide: it can
+// move it back to the default branch when the CLI exits, and leave it there
+// when the session is resumed inside a branch.
 type Branch = {
   name: string;
   path: string; // its folder; none once that has been removed
@@ -110,8 +111,15 @@ async function look(): Promise<Branch[]> {
 const fileOf = (id: string) =>
   branchesNow.map((b) => path.join(b.home, `${id}.jsonl`)).find((f) => fs.existsSync(f)) ??
   path.join(HOME, `${id}.jsonl`);
-const branchOf = (id: string) =>
-  branchesNow.find((b) => b.home === path.dirname(fileOf(id))) ?? branchesNow[0];
+// the branch whose folder holds this one (a session at work in a branch's subfolder is on that branch)
+const holding = (dir: string) =>
+  branchesNow.filter((b) => b.path && under(dir, b.path)).sort((a, b) => b.path.length - a.path.length)[0];
+const branchOf = (id: string) => {
+  const at = meta(id)?.cwd;
+  return (
+    (at && holding(at)) || branchesNow.find((b) => b.home === path.dirname(fileOf(id))) || branchesNow[0]
+  );
+};
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
@@ -155,6 +163,7 @@ type Meta = {
   at: number; // when something was last said, which is what the list goes by
   open: boolean; // the last thing said is not the end of a turn: cc was, or is, at work
   born: string; // the folder the session started in
+  cwd: string; // the folder it last worked in
 };
 const metas = new Map<string, Meta>();
 
@@ -174,6 +183,7 @@ function ending(text: string): { at: number; open: boolean } {
         message?: { stop_reason?: string | null; content?: unknown };
       };
       if (r.isSidechain || (r.type === 'system' && r.subtype !== 'local_command')) continue;
+      if (/"queueTranscriptOnly":true|"origin":\{"kind":"task-notification"/.test(l)) continue; // a note, not a turn
       const said = JSON.stringify(r.message?.content ?? '').slice(0, 200);
       const open =
         r.type === 'assistant'
@@ -214,13 +224,25 @@ function meta(id: string): Meta | null {
   const title = custom || ai || firstSaid(f).replace(/\s+/g, ' ').slice(0, 60);
   if (!title) return null;
   const end = ending(text);
-  let born = '';
-  try {
-    born = JSON.parse(`"${/"cwd":"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? ''}"`) as string;
-  } catch {
-    /* an odd path: it is taken to have started where it is */
-  }
-  const m = { id, title, mtime: st.mtimeMs, size: st.size, at: end.at || st.mtimeMs, open: end.open, born };
+  const cwds = [...text.matchAll(/"cwd":"((?:[^"\\]|\\.)*)"/g)];
+  const unquote = (m?: RegExpMatchArray) => {
+    try {
+      return JSON.parse(`"${m?.[1] ?? ''}"`) as string;
+    } catch {
+      return ''; // an odd path: where the file is will do
+    }
+  };
+  const [born, cwd] = [unquote(cwds[0]), unquote(cwds.at(-1))];
+  const m = {
+    id,
+    title,
+    mtime: st.mtimeMs,
+    size: st.size,
+    at: end.at || st.mtimeMs,
+    open: end.open,
+    born,
+    cwd,
+  };
   metas.set(id, m);
   return m;
 }
@@ -264,9 +286,7 @@ function list() {
       const parent = st.parent[id] ? now(st.parent[id]) : '';
       const on = branchOf(id);
       // it started on one branch and moved to another: the first keeps a way to it
-      const from = branchesNow
-        .filter((b) => b.path && under(m.born, b.path))
-        .sort((a, b) => b.path.length - a.path.length)[0];
+      const from = holding(m.born);
       const ours = S.stateOf(id);
       return [
         {
