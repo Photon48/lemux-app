@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# lemux-app — the sessions view in the browser for the Claude Code sessions of
+# one folder. Starts web/server/app.ts on that folder (installs node deps on
+# the first run). Works on macOS's bash 3.2.
+set -euo pipefail
+
+# Follow symlinks (e.g. ~/.local/bin/lemux-app) back to the repo.
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK=$(readlink "$SELF")
+  case "$LINK" in /*) SELF="$LINK" ;; *) SELF="$(dirname "$SELF")/$LINK" ;; esac
+done
+REPO=$(cd "$(dirname "$SELF")" && pwd)
+WEB="$REPO/web"
+
+die() { echo "lemux-app: $*" >&2; exit 1; }
+
+case "${1:-}" in
+  -h|--help)
+    cat <<'USAGE'
+lemux-app — every Claude Code session of a folder, in the browser
+
+  lemux-app [folder]      folder defaults to the current one
+
+Env: PORT (default 4400), LEMUX_APP_NO_OPEN=1 to not open the browser.
+USAGE
+    exit 0 ;;
+esac
+
+DIR="${1:-$PWD}"
+[ -d "$DIR" ] || die "no such folder: $DIR"
+DIR=$(cd "$DIR" && pwd)
+command -v node >/dev/null 2>&1 || die "node is not installed (needs Node >= 20)"
+
+if [ ! -d "$WEB/node_modules" ]; then
+  echo "lemux-app: first run, installing node dependencies in $WEB"
+  (cd "$WEB" && npm install --silent) || die "npm install failed"
+fi
+
+LEMUX_APP_DIR="$DIR" exec "$WEB/node_modules/.bin/tsx" "$WEB/server/app.ts"

@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "tsx server/index.ts",
+    "app": "tsx server/app.ts",
     "dev": "tsx watch server/index.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

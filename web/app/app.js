@@ -1,0 +1,558 @@
+// lemux-app — the page: the folder's sessions on the left, one of them on the right.
+import { marked } from '/vendor/marked.js';
+
+const $ = (s) => document.querySelector(s);
+function h(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+  return e;
+}
+async function api(path, body) {
+  const r = await fetch(
+    path,
+    body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+  );
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+let toastTimer;
+function toast(text, ms = 2200) {
+  $('#toast').textContent = text;
+  $('#toast').classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('#toast').classList.remove('on'), ms);
+}
+// an action the person started: whatever goes wrong is said, not thrown away
+const guard =
+  (fn) =>
+  (...a) =>
+    Promise.resolve()
+      .then(() => fn(...a))
+      .catch((e) => toast(e.message, 5000));
+
+const st = {
+  dir: '',
+  sessions: [],
+  cur: '',
+  fork: '',
+  turns: [],
+  live: null,
+  stream: '',
+  asking: [],
+  refs: [],
+};
+let showOld = false;
+const byId = (id) => st.sessions.find((s) => s.id === id);
+const folder = () => st.dir.split('/').pop() || st.dir;
+const STATES = { busy: 'working', waiting: 'needs you', done: 'finished', error: 'stopped', idle: 'idle' };
+const input = $('#in');
+const scroller = $('#scroll');
+const liveBox = h('div');
+
+// ---------- what cc writes ----------
+const esc = (s) =>
+  s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+marked.use({ renderer: { html: (t) => esc(t.text ?? '') } }); // raw HTML in an answer is shown, never run
+function md(text) {
+  const e = h('div', { className: 'md', innerHTML: marked.parse(text) });
+  for (const a of e.querySelectorAll('a')) {
+    if (!/^(https?:|mailto:)/i.test(a.getAttribute('href') || '')) a.removeAttribute('href');
+    Object.assign(a, { target: '_blank', rel: 'noopener' });
+  }
+  for (const i of e.querySelectorAll('img'))
+    if (!/^(https?:|data:image\/)/i.test(i.getAttribute('src') || '')) i.remove();
+  return e;
+}
+
+const pre = (text, className = '') => h('pre', { className, textContent: text });
+const lines = (text, className, mark) =>
+  String(text ?? '')
+    .split('\n')
+    .map((l) => h('span', { className, textContent: mark + l }));
+
+// One tool call opened up: what it was asked, then what came back.
+function detail(b) {
+  const i = b.input || {};
+  const out = [];
+  if (b.name === 'Edit')
+    out.push(h('pre', {}, lines(i.old_string, 'del', '- '), lines(i.new_string, 'add', '+ ')));
+  else if (b.name === 'Bash') out.push(pre('$ ' + (i.command || '')));
+  else if (b.name === 'TodoWrite' && Array.isArray(i.todos))
+    out.push(
+      pre(
+        i.todos.map((t) => `${{ completed: '☑', in_progress: '◐' }[t.status] || '☐'} ${t.content}`).join('\n')
+      )
+    );
+  else if (Object.keys(i).length)
+    out.push(
+      pre(
+        Object.entries(i)
+          .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
+          .join('\n')
+      )
+    );
+  if (b.result) out.push(pre(b.result, b.isError ? 'err' : ''));
+  return out;
+}
+
+const artLink = (a, card) =>
+  h(
+    'a',
+    { className: card ? 'artcard' : '', href: a.url, target: '_blank', rel: 'noopener' },
+    h('span', { className: 'ic', textContent: 'A' }),
+    h('span', { className: 't', textContent: a.title || 'artifact' }),
+    card && h('span', { className: 'go', textContent: 'open ↗' })
+  );
+
+// "@name" in a message, shown as the chip it was sent as
+function withRefs(text, ctx = []) {
+  const names = ctx.filter((c) => c.scope === 'ref' && c.session).map((c) => c.session);
+  if (!names.length) return [text];
+  const re = new RegExp(`(@(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}))`);
+  const unsaid = names.filter((n) => !text.includes('@' + n)).map((n) => '@' + n);
+  return [...unsaid, ...text.split(re)].map((p, k) =>
+    k < unsaid.length || re.test(p) ? h('span', { className: 'chip', textContent: p }) : p
+  );
+}
+
+function turnEl(t) {
+  const who = (name) => h('div', { className: 'who', textContent: name });
+  if (t.role === 'user')
+    return h(
+      'div',
+      { className: 'turn user' },
+      who('you'),
+      h('div', { className: 'txt' }, withRefs(t.blocks.map((b) => b.text || '').join('\n\n'), t.ctx))
+    );
+  const body = h('div', { className: 'txt' });
+  const arts = new Map();
+  let steps = null;
+  for (const b of t.blocks) {
+    if (b.kind === 'text') {
+      steps = null;
+      body.append(md(b.text));
+      continue;
+    }
+    if (!steps) body.append((steps = h('details', { className: 'steps' }, h('summary'))));
+    const name = b.name.replace(/^mcp__/, '').replace(/__/g, ' · ');
+    const step = h(
+      'details',
+      { className: 'step' + (b.isError ? ' bad' : '') },
+      h('summary', {}, h('span', { className: 'chip tool', textContent: name }), ' ' + (b.summary || ''))
+    );
+    step.addEventListener(
+      'toggle',
+      () => step.open && step.children.length === 1 && step.append(...detail(b))
+    );
+    steps.append(step);
+    if (b.artifact?.url) arts.set(b.artifact.slug || b.artifact.url, b.artifact);
+  }
+  for (const s of body.querySelectorAll('.steps')) {
+    const n = s.children.length - 1;
+    s.firstChild.append(
+      h('b', { textContent: `Worked through ${n} step${n > 1 ? 's' : ''}` }),
+      ' · ' + s.lastChild.firstChild.textContent
+    );
+  }
+  body.append(...[...arts.values()].map((a) => artLink(a, true)));
+  return h('div', { className: 'turn' }, who('cc'), body);
+}
+
+// cc asking the person something: pick, or say it your own way
+function askEl(a) {
+  const qs = a.input.questions || [];
+  const picks = qs.map(() => new Set());
+  const own = qs.map(() => '');
+  const choose = (q, i, o) => (e) => {
+    const btn = e.currentTarget;
+    if (!q.multiSelect) {
+      picks[i].clear();
+      for (const other of btn.parentNode.children) if (other !== btn) other.classList.remove('on');
+    }
+    if (btn.classList.toggle('on')) picks[i].add(o.label);
+    else picks[i].delete(o.label);
+  };
+  const answers = () =>
+    Object.fromEntries(qs.map((q, i) => [q.question, own[i].trim() || [...picks[i]].join(', ')]));
+  return h(
+    'div',
+    { className: 'ask' },
+    qs.map((q, i) => [
+      h('div', { className: 'q', textContent: q.question }),
+      h(
+        'div',
+        { className: 'opts' },
+        (q.options || []).map((o) =>
+          h(
+            'button',
+            { onclick: choose(q, i, o) },
+            o.label,
+            o.description && h('small', { textContent: o.description })
+          )
+        )
+      ),
+      h('input', { placeholder: 'or say it your own way', oninput: (e) => (own[i] = e.target.value) }),
+    ]),
+    h('button', {
+      className: 'send',
+      textContent: 'Send answers',
+      onclick: guard(() =>
+        api('/api/permission', { id: a.sid, reqId: a.reqId, reply: { kind: 'answers', answers: answers() } })
+      ),
+    })
+  );
+}
+
+// ---------- drawing ----------
+// stay at the bottom while reading the bottom; stay put while reading back
+function keepBottom(change, force) {
+  const near = force || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+  change();
+  if (near) scroller.scrollTop = scroller.scrollHeight;
+}
+const working = () => !!st.live || ['busy', 'waiting'].includes(byId(st.cur)?.state);
+
+function renderList() {
+  const live = st.sessions.filter((s) => !s.archived);
+  const old = st.sessions.filter((s) => s.archived);
+  const shown = new Set(live.map((s) => s.id));
+  const row = (s) => {
+    const el = h(
+      'div',
+      {
+        className: `row${s.id === st.cur ? ' cur' : ''}${s.archived ? ' old' : ''}`,
+        onclick: () => open(s.id),
+      },
+      h('span', { className: 'dot ' + s.state }),
+      h('span', { className: 'name', textContent: s.title, title: s.title }),
+      h('button', {
+        className: 'more',
+        textContent: '⋯',
+        title: 'Rename, branch, compact, archive, delete',
+        onclick: (e) => sessionMenu(s, e),
+      })
+    );
+    el.dataset.id = s.id;
+    return el;
+  };
+  const branch = (s) => {
+    const kids = live.filter((k) => k.parent === s.id);
+    return h('div', {}, row(s), kids.length > 0 && h('div', { className: 'kids' }, kids.map(branch)));
+  };
+  $('#tree').replaceChildren(
+    ...live.filter((s) => !shown.has(s.parent)).map(branch),
+    ...(showOld ? old.map(row) : [])
+  );
+  $('#arch-toggle').textContent = old.length ? `${showOld ? '▾' : '▸'} archived · ${old.length}` : '';
+}
+
+function renderHead() {
+  const s = byId(st.cur);
+  const parent = byId(s?.parent || st.fork);
+  const state = st.asking.length ? 'waiting' : s && s.state !== 'idle' ? s.state : st.live ? 'busy' : 'idle';
+  $('#project').textContent = folder();
+  $('#project').title = st.dir;
+  $('#crumbs').replaceChildren(
+    folder(),
+    ...(parent ? [' › ', h('a', { textContent: parent.title, onclick: () => open(parent.id) })] : []),
+    ' › ',
+    h('span', {
+      className: 'here',
+      textContent: s?.title || (st.fork ? 'new branch' : 'new session'),
+      title: s ? 'click to rename' : '',
+      onclick: () => s && rename(s),
+    })
+  );
+  $('#pill').className = 'pill ' + state;
+  $('#pill-text').textContent = STATES[state];
+  $('#compact').hidden = !s;
+  $('#send').textContent = working() ? 'Stop' : 'Send';
+  document.title = `${s?.title || 'new session'} · lemux`;
+}
+
+function renderLive() {
+  keepBottom(() =>
+    liveBox.replaceChildren(
+      ...(st.live?.blocks.length ? [turnEl({ role: 'assistant', blocks: st.live.blocks })] : []),
+      ...(st.stream ? [turnEl({ role: 'assistant', blocks: [{ kind: 'text', text: st.stream }] })] : []),
+      ...st.asking.map(askEl)
+    )
+  );
+}
+
+function renderSession(force) {
+  const arts = new Map();
+  for (const t of st.turns)
+    for (const b of t.blocks) if (b.artifact?.url) arts.set(b.artifact.slug || b.artifact.url, b.artifact);
+  $('#arts-sec').hidden = !arts.size;
+  $('#arts').replaceChildren(...[...arts.values()].map((a) => h('li', {}, artLink(a))));
+  const parent = byId(st.fork);
+  const hello =
+    !st.turns.length &&
+    !st.live &&
+    h('p', {
+      className: 'empty',
+      textContent: parent
+        ? `A branch of “${parent.title}”. It starts out knowing everything that session knows.`
+        : `A new session in ${folder()}.`,
+    });
+  keepBottom(() => {
+    $('#col').replaceChildren(...st.turns.map(turnEl), hello || '', liveBox);
+    renderLive();
+  }, force);
+}
+
+// ---------- doing ----------
+async function loadList() {
+  Object.assign(st, await api('/api/sessions'));
+  renderList();
+  renderHead();
+}
+
+async function open(id, fork = '') {
+  const moved = id !== st.cur;
+  if (moved) {
+    Object.assign(st, { cur: id, fork, turns: [], live: null, stream: '', asking: [], refs: [] });
+    history.replaceState(null, '', '#' + id);
+    renderList();
+    renderHead();
+    renderSession(true);
+  }
+  const j = await api('/api/session/' + id);
+  if (id !== st.cur) return;
+  // a session caught mid-turn keeps streaming under what the transcript already has
+  Object.assign(st, {
+    turns: j.turns,
+    asking: j.asking,
+    stream: '',
+    live: j.state === 'busy' ? { blocks: [] } : null,
+  });
+  renderHead();
+  renderSession(moved);
+}
+const fresh = (fork = '') => {
+  void open(crypto.randomUUID(), fork);
+  input.focus();
+};
+
+const act = guard(async (path, body) => {
+  await api(path, body);
+  await loadList();
+});
+
+const send = guard(async () => {
+  if (working()) return api('/api/interrupt', { id: st.cur });
+  const text = input.value.trim();
+  if (!text) return;
+  const refs = st.refs.filter((r) => text.includes('@' + r.title));
+  input.value = '';
+  grow();
+  st.turns.push({
+    role: 'user',
+    blocks: [{ kind: 'text', text }],
+    ctx: refs.map((r) => ({ session: r.title.replace(/"/g, "'"), scope: 'ref' })),
+  });
+  Object.assign(st, { live: { blocks: [] }, refs: [] });
+  renderHead();
+  renderSession(true);
+  const id = st.cur;
+  await api('/api/send', { id, text, fork: st.fork, refs: refs.map((r) => r.id) }).catch((e) => {
+    if (id === st.cur) st.live = null;
+    void open(id);
+    throw e;
+  });
+});
+
+const compact = guard(async (id) => {
+  toast('Compacting…', 60000);
+  const j = await api('/api/compact', { id });
+  toast('Compacted');
+  await loadList();
+  if (st.cur === id) await open(j.id);
+  $('#report').src = '/api/report/' + j.id;
+  $('#modal').hidden = false;
+});
+
+function rename(s) {
+  const name = document.querySelector(`.row[data-id="${s.id}"] .name`);
+  if (!name) return;
+  const box = h('input', { value: s.title, onclick: (e) => e.stopPropagation() });
+  box.onkeydown = (e) => {
+    if (e.key === 'Escape') box.value = s.title;
+    if (e.key === 'Enter' || e.key === 'Escape') box.blur();
+  };
+  box.onblur = guard(async () => {
+    const v = box.value.trim();
+    if (v && v !== s.title) await api('/api/rename', { id: s.id, name: v });
+    await loadList();
+  });
+  name.replaceWith(box);
+  box.select();
+}
+
+// One menu for everything that drops down. An item that returns 'stay' keeps it open.
+function menu(anchor, items) {
+  const m = $('#menu');
+  m.replaceChildren(
+    ...items.map(([label, run, className = '']) =>
+      h('button', {
+        textContent: label,
+        className,
+        onclick: (e) => {
+          e.stopPropagation();
+          if (run(e.currentTarget) !== 'stay') m.hidden = true;
+        },
+      })
+    )
+  );
+  m.hidden = !items.length;
+  const r = anchor.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = (r.top > innerHeight / 2 ? r.top - m.offsetHeight - 4 : r.bottom + 4) + 'px';
+}
+document.addEventListener('click', () => ($('#menu').hidden = true));
+
+function sessionMenu(s, e) {
+  e.stopPropagation();
+  menu(e.currentTarget, [
+    ['Rename', () => rename(s)],
+    ['Branch', () => fresh(s.id)],
+    ['Compact', () => void compact(s.id)],
+    [s.archived ? 'Unarchive' : 'Archive', () => void act('/api/archive', { ids: [s.id], on: !s.archived })],
+    [
+      'Delete',
+      (btn) => {
+        if (!btn.dataset.sure) {
+          btn.dataset.sure = 1;
+          btn.textContent = 'Move to Trash?';
+          return 'stay';
+        }
+        void act('/api/delete', { id: s.id }).then(() => {
+          if (s.id === st.cur) fresh();
+        });
+      },
+      'danger',
+    ],
+  ]);
+}
+
+// "@" in the box, or the button: point this session at another one
+function pickSession(anchor, query = '') {
+  const found = st.sessions
+    .filter((s) => s.id !== st.cur && s.title.toLowerCase().includes(query.toLowerCase()))
+    .slice(0, 12);
+  menu(
+    anchor,
+    found.map((s) => [
+      s.title,
+      () => {
+        const at = input.selectionStart;
+        const before = input.value.slice(0, at).replace(/(^|\s)@[^\s@]*$/, '$1');
+        input.value = `${before}@${s.title} ${input.value.slice(at)}`;
+        input.selectionStart = input.selectionEnd = before.length + s.title.length + 2;
+        st.refs.push(s);
+        input.focus();
+        grow();
+      },
+    ])
+  );
+}
+function grow() {
+  input.style.height = 'auto';
+  input.style.height = input.scrollHeight + 'px';
+}
+
+input.addEventListener('input', () => {
+  grow();
+  const typing = /(^|\s)@([^\s@]*)$/.exec(input.value.slice(0, input.selectionStart));
+  if (typing) pickSession(input, typing[2]);
+  else $('#menu').hidden = true;
+});
+input.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  if (!$('#menu').hidden) $('#menu').firstChild.click();
+  else if (!working()) void send();
+});
+$('#send').onclick = send;
+$('#new').onclick = () => fresh();
+$('#compact').onclick = () => void compact(st.cur);
+$('#modal-x').onclick = () => ($('#modal').hidden = true);
+$('#at').onclick = (e) => {
+  e.stopPropagation();
+  pickSession(e.currentTarget);
+};
+$('#arch-toggle').onclick = () => {
+  showOld = !showOld;
+  renderList();
+};
+$('#arch-older').onclick = (e) => {
+  e.stopPropagation();
+  menu(
+    e.currentTarget,
+    [
+      ['a day', 1],
+      ['a week', 7],
+      ['a month', 30],
+    ].map(([label, days]) => [
+      `Older than ${label}`,
+      () => {
+        const ids = st.sessions
+          .filter((s) => !s.archived && s.id !== st.cur && Date.now() - s.mtime > days * 864e5)
+          .map((s) => s.id);
+        void act('/api/archive', { ids, on: true }).then(() => toast(`${ids.length} archived`));
+      },
+    ])
+  );
+};
+$('#attach').onclick = () => $('#file').click();
+$('#file').onchange = guard(async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const data = await new Promise((done) => {
+    const r = new FileReader();
+    r.onload = () => done(r.result.split(',')[1]);
+    r.readAsDataURL(f);
+  });
+  const j = await api('/api/upload', { name: f.name, data });
+  input.value += (input.value && !/\s$/.test(input.value) ? '\n' : '') + j.path + ' ';
+  e.target.value = '';
+  grow();
+  input.focus();
+});
+
+// ---------- live ----------
+let drawing = 0;
+new EventSource('/api/events').onmessage = (m) => {
+  const e = JSON.parse(m.data);
+  if (e.type === 'state' || e.type === 'result') void loadList();
+  if (e.sid !== st.cur) return;
+  if (e.type === 'delta') {
+    st.stream += e.text;
+    drawing ||= requestAnimationFrame(() => {
+      drawing = 0;
+      renderLive();
+    });
+    return;
+  }
+  if (e.type === 'assistant') {
+    st.stream = '';
+    (st.live ??= { blocks: [] }).blocks.push(...e.blocks);
+  } else if (e.type === 'tool_result') {
+    const b = st.live?.blocks.find((x) => x.id === e.toolUseId);
+    if (b) Object.assign(b, { result: e.text, isError: e.isError });
+  } else if (e.type === 'permission') st.asking.push(e);
+  else if (e.type === 'permission_resolved') st.asking = st.asking.filter((a) => a.reqId !== e.reqId);
+  else if (e.type === 'error') toast(e.message, 5000);
+  else if (e.type === 'result')
+    return void open(st.cur); // the transcript is the truth
+  else return;
+  renderHead();
+  renderLive();
+};
+addEventListener('focus', () => void loadList());
+
+await loadList();
+const wanted = location.hash.slice(1);
+void open(byId(wanted) ? wanted : st.sessions.find((s) => !s.archived)?.id || crypto.randomUUID());

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>lemux</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="side">
+        <div class="side-head">
+          <span class="brand">lemux</span><span class="project" id="project"></span>
+        </div>
+        <div class="sec grow">
+          <h2>Sessions <button id="new">+ session</button></h2>
+          <nav class="tree" id="tree"></nav>
+          <div class="foot">
+            <button id="arch-toggle"></button>
+            <button id="arch-older">archive older ▾</button>
+          </div>
+        </div>
+        <div class="sec" id="arts-sec">
+          <h2>Artifacts</h2>
+          <ul class="art" id="arts"></ul>
+        </div>
+      </aside>
+      <main class="main">
+        <div class="nav">
+          <div class="crumbs" id="crumbs"></div>
+          <span class="pill" id="pill"><span class="dot"></span><span id="pill-text"></span></span>
+          <button class="act" id="compact">Compact</button>
+        </div>
+        <div class="scroll" id="scroll"><div class="col" id="col"></div></div>
+        <div class="compose">
+          <div class="box">
+            <textarea id="in" rows="1" placeholder="Ask cc…"></textarea>
+            <div class="tools">
+              <button id="at">@ session</button>
+              <button id="attach">⤴ attach file</button>
+              <span>enter sends · shift+enter newline</span>
+              <button class="send" id="send">Send</button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+    <div class="menu" id="menu" hidden></div>
+    <div class="modal" id="modal" hidden>
+      <div class="sheet">
+        <button id="modal-x">Close</button><iframe id="report" title="what compacting saved"></iframe>
+      </div>
+    </div>
+    <div class="toast" id="toast"></div>
+    <input type="file" id="file" hidden />
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

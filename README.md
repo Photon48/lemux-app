@@ -15,6 +15,35 @@ curl -fsSL https://raw.githubusercontent.com/Photon48/lemux/main/install.sh | ba
 Needs `tmux` ≥ 3.2, `fzf` ≥ 0.48, `jq`, `claude`. Then run claude in tmux, any
 way you already do.
 
+## lemux-app
+
+This repo is a fork of lemux that adds lemux-app: a sessions view in the
+browser for the Claude Code sessions of the folder you run it in. Session list
+on the left, one conversation on the right.
+
+```sh
+git clone <this repo>
+cd <the clone> && ln -s "$PWD/lemux-app" ~/.local/bin/lemux-app
+cd your-project && lemux-app       # the first run installs the node deps
+```
+
+- Lists every Claude Code session of the folder, under the same names as
+  `/resume`. Renaming writes the name into the transcript.
+- New sessions and follow-ups run through the Claude Agent SDK with your
+  installed `claude`, with no permission prompts (like
+  `claude --dangerously-skip-permissions`).
+- **Branch** forks a session with its full context.
+- **Compact** makes a tiny copy with
+  [tinify-claude](https://github.com/Photon48/tinify-claude) (installed as the
+  `~/.claude/skills/tinify-claude` skill). The copy takes the original's place
+  in the list; the original stays on disk.
+- **Archive** hides sessions, one at a time or everything older than a day, a
+  week or a month. **Delete** moves the transcript to the Trash.
+- `@name` in a message points the session at another session's transcript file.
+- Artifacts a session published to claude.ai are listed with their links.
+
+App state (archive, branch parents, replaced originals) is in `~/.lemux/app.json`.
+
 ---
 
 ### 1 · Side quests

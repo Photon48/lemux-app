@@ -1,0 +1,703 @@
+/* lemux-app: the list on the left, one session on the right (from design/one-view.html) */
+:root {
+  --bg: #f3f5f7;
+  --panel: #ffffff;
+  --line: #dde3e8;
+  --ink: #16202a;
+  --ink-2: #5b6b7a;
+  --accent: #0e6f6b;
+  --accent-soft: #e0f0ee;
+  --ok: #2e8b57;
+  --warn: #c98a12;
+  --bad: #c4433a;
+  --add: #e3f4e8;
+  --del: #fbe6e4;
+  --body: 'IBM Plex Sans', -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11161b;
+    --panel: #171e25;
+    --line: #2a343e;
+    --ink: #e6ebf0;
+    --ink-2: #94a3b3;
+    --accent: #5fc9c2;
+    --accent-soft: #163a38;
+    --add: #15321f;
+    --del: #3a1b19;
+    color-scheme: dark;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  font: 14px/1.5 var(--body);
+  color: var(--ink);
+  background: var(--bg);
+}
+button,
+textarea,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+a {
+  color: var(--accent);
+}
+[hidden] {
+  display: none !important;
+}
+.app {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  height: 100%;
+}
+
+/* ---- the list ---- */
+.side {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  font-weight: 600;
+}
+.project {
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sec {
+  padding: 10px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: 1px solid var(--line);
+}
+.sec.grow {
+  flex: 1;
+}
+.sec h2 {
+  margin: 0 0 6px;
+  font: 600 11px/1 var(--body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.sec h2 button,
+.foot button {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.foot {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 8px;
+}
+.foot #arch-toggle {
+  color: var(--ink-2);
+}
+.tree {
+  flex: 1;
+  overflow: auto;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--bg);
+}
+.row.cur {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+.row.old {
+  color: var(--ink-2);
+}
+.row .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  padding: 0 5px;
+  background: var(--panel);
+}
+.row .more {
+  visibility: hidden;
+  color: var(--ink-2);
+  padding: 0 4px;
+}
+.row:hover .more,
+.row.cur .more {
+  visibility: visible;
+}
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+}
+.dot.busy,
+.pill.busy .dot {
+  background: var(--accent);
+  border-color: var(--accent);
+  animation: pulse 1.2s infinite;
+}
+.dot.waiting,
+.pill.waiting .dot {
+  background: var(--warn);
+  border-color: var(--warn);
+}
+.dot.done,
+.pill.done .dot {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+.dot.error,
+.pill.error .dot {
+  background: var(--bad);
+  border-color: var(--bad);
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.kids {
+  margin-left: 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.art {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 22vh;
+  overflow: auto;
+}
+.art a,
+.artcard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  margin-bottom: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  text-decoration: none;
+}
+.art a:hover,
+.artcard:hover {
+  border-color: var(--accent);
+}
+.ic {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  font: 500 11px var(--mono);
+}
+.art .t,
+.artcard .t {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artcard {
+  max-width: 420px;
+  margin: 0 0 12px;
+  background: var(--panel);
+  padding: 8px 10px;
+}
+.artcard .t {
+  font-weight: 600;
+}
+.artcard .go {
+  color: var(--accent);
+  font-size: 12px;
+}
+.empty {
+  color: var(--ink-2);
+  font-size: 13px;
+  padding: 2px 6px;
+}
+
+/* ---- the session ---- */
+.main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.crumbs a {
+  color: var(--ink-2);
+  text-decoration: none;
+  cursor: pointer;
+}
+.crumbs a:hover {
+  color: var(--accent);
+}
+.crumbs .here {
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.act,
+.tools button,
+.sheet > button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.act:hover,
+.tools button:hover {
+  color: var(--ink);
+  background: var(--bg);
+}
+.scroll {
+  flex: 1;
+  overflow: auto;
+  padding: 18px 0 30px;
+}
+.col {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+.turn {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  margin-bottom: 14px;
+}
+.who {
+  font: 500 11px var(--mono);
+  color: var(--ink-2);
+  padding-top: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.turn.user .txt {
+  white-space: pre-wrap;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+.chip.tool {
+  background: var(--bg);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-weight: 400;
+  border: 1px solid var(--line);
+}
+
+/* what cc writes: everything markdown can say */
+.md > :first-child {
+  margin-top: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md table,
+.md blockquote {
+  margin: 0 0 0.8em;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  margin: 1.1em 0 0.4em;
+  line-height: 1.25;
+}
+.md h1 {
+  font-size: 1.35em;
+}
+.md h2 {
+  font-size: 1.2em;
+}
+.md h3,
+.md h4 {
+  font-size: 1.05em;
+}
+.md ul,
+.md ol {
+  padding-left: 1.4em;
+}
+.md li > p {
+  margin: 0;
+}
+.md code,
+pre {
+  font: 12.5px/1.5 var(--mono);
+}
+.md code {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.md pre,
+.step pre {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow: auto;
+}
+.md pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.md blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+  color: var(--ink-2);
+}
+.md table {
+  border-collapse: collapse;
+  display: block;
+  overflow: auto;
+  max-width: 100%;
+}
+.md th,
+.md td {
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.md th {
+  background: var(--panel);
+  font-weight: 600;
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1em 0;
+}
+.md img {
+  max-width: 100%;
+}
+.md input[type='checkbox'] {
+  margin-right: 6px;
+}
+
+/* tool work, folded away */
+.steps {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 7px 12px;
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+summary {
+  cursor: pointer;
+}
+.steps > summary b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.step {
+  margin-top: 6px;
+}
+.step > summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step.bad > summary {
+  color: var(--bad);
+}
+.step pre {
+  margin: 6px 0 0;
+  max-height: 320px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+}
+.step .k {
+  color: var(--ink-2);
+}
+.step .add {
+  background: var(--add);
+  display: block;
+}
+.step .del {
+  background: var(--del);
+  display: block;
+}
+.step pre.err {
+  border-color: var(--bad);
+}
+
+/* cc asking the person */
+.ask {
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 12px 14px;
+  margin: 0 0 14px 56px;
+}
+.ask .q {
+  font-weight: 600;
+  margin: 8px 0 6px;
+}
+.ask .opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ask .opts button {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 10px;
+  text-align: left;
+}
+.ask .opts button small {
+  display: block;
+  color: var(--ink-2);
+}
+.ask .opts button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ask input {
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 8px;
+  background: var(--bg);
+}
+.ask .send {
+  margin-top: 10px;
+}
+.send {
+  background: var(--accent) !important;
+  color: var(--panel) !important;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 3px 12px;
+  font-size: 12px;
+}
+
+/* composer */
+.compose {
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  padding: 10px 14px 12px;
+}
+.box {
+  max-width: 820px;
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.box textarea {
+  display: block;
+  width: 100%;
+  max-height: 40vh;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: none;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.tools .send {
+  margin-left: auto;
+}
+
+/* menus, the savings sheet, messages */
+.menu {
+  position: fixed;
+  z-index: 5;
+  min-width: 170px;
+  max-height: 50vh;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 5px 9px;
+  border-radius: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu button:hover {
+  background: var(--bg);
+}
+.menu button.danger {
+  color: var(--bad);
+}
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  background: rgba(0, 0, 0, 0.45);
+  display: grid;
+  place-items: center;
+}
+.sheet {
+  width: min(760px, 92vw);
+  height: 88vh;
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sheet > button {
+  align-self: flex-end;
+}
+.sheet iframe {
+  flex: 1;
+  border: 0;
+  border-radius: 8px;
+}
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 110px;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--bg);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+.toast.on {
+  opacity: 1;
+}
+@media (max-width: 800px) {
+  .app {
+    grid-template-columns: 1fr;
+  }
+  .side {
+    display: none;
+  }
+}
+.md li:has(> input[type='checkbox']) {
+  list-style: none;
+  margin-left: -1.2em;
+}
