@@ -213,6 +213,27 @@ function keepBottom(change, force) {
 }
 const working = () => !!st.live || ['busy', 'waiting'].includes(byId(st.cur)?.state);
 
+// groups by local calendar day, so "Yesterday" means yesterday, not 24-48h ago
+const GROUPS = [
+  ['Today', 0],
+  ['Yesterday', 1],
+  ['Last 3 days', 3],
+  ['Last week', 7],
+  ['Last month', 30],
+  ['Older', Infinity],
+];
+const OPEN_BY_DEFAULT = { Today: 1, Yesterday: 1 };
+const GROUPS_KEY = 'lemux-app:groups';
+const midnight = (t) => new Date(t).setHours(0, 0, 0, 0);
+const dayGroup = (t) =>
+  GROUPS.find(([, max]) => Math.round((midnight(Date.now()) - midnight(t)) / 864e5) <= max)[0];
+let opened = {};
+try {
+  opened = JSON.parse(localStorage.getItem(GROUPS_KEY)) || {};
+} catch {
+  /* a bad stored value just means the defaults */
+}
+
 function renderList() {
   const live = st.sessions.filter((s) => !s.archived);
   const old = st.sessions.filter((s) => s.archived);
@@ -236,12 +257,40 @@ function renderList() {
     el.dataset.id = s.id;
     return el;
   };
+  const kidsOf = (s) => live.filter((k) => k.parent === s.id);
   const branch = (s) => {
-    const kids = live.filter((k) => k.parent === s.id);
+    const kids = kidsOf(s);
     return h('div', {}, row(s), kids.length > 0 && h('div', { className: 'kids' }, kids.map(branch)));
   };
+  // a tree sits by its newest session; inside a group, newest tree first
+  const newest = (s) => Math.max(s.mtime, ...kidsOf(s).map(newest));
+  const size = (s) => 1 + kidsOf(s).reduce((n, k) => n + size(k), 0);
+  const byGroup = new Map();
+  for (const s of live.filter((s) => !shown.has(s.parent)).sort((a, b) => newest(b) - newest(a))) {
+    const g = dayGroup(newest(s));
+    byGroup.set(g, [...(byGroup.get(g) || []), s]);
+  }
+  const group = ([label]) => {
+    const trees = byGroup.get(label);
+    const d = h(
+      'details',
+      { className: 'group' },
+      h('summary', {}, label, h('span', { textContent: ` · ${trees.reduce((n, s) => n + size(s), 0)}` })),
+      trees.map(branch)
+    );
+    // the open session's row is never hidden; that forced open is not the person's choice
+    let want = (opened[label] ?? label in OPEN_BY_DEFAULT) || !!d.querySelector('.row.cur');
+    d.open = want;
+    // toggle fires later even for the open set above, so only a change from it is recorded
+    d.addEventListener('toggle', () => {
+      if (d.open === want) return;
+      opened[label] = want = d.open;
+      localStorage.setItem(GROUPS_KEY, JSON.stringify(opened));
+    });
+    return d;
+  };
   $('#tree').replaceChildren(
-    ...live.filter((s) => !shown.has(s.parent)).map(branch),
+    ...GROUPS.filter(([label]) => byGroup.has(label)).map(group),
     ...(showOld ? old.map(row) : [])
   );
   $('#arch-toggle').textContent = old.length ? `${showOld ? '▾' : '▸'} archived · ${old.length}` : '';
@@ -377,6 +426,7 @@ const compact = guard(async (id) => {
 function rename(s) {
   const name = document.querySelector(`.row[data-id="${s.id}"] .name`);
   if (!name) return;
+  name.closest('details')?.setAttribute('open', ''); // a collapsed group would hide the box
   const box = h('input', { value: s.title, onclick: (e) => e.stopPropagation() });
   box.onkeydown = (e) => {
     if (e.key === 'Escape') box.value = s.title;

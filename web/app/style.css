@@ -213,6 +213,18 @@ a {
     opacity: 0.3;
   }
 }
+/* a day group: the same small label as a section heading */
+.group > summary {
+  padding: 4px 2px;
+  font: 600 11px/1 var(--body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.group > summary span {
+  font-weight: 400;
+}
 .kids {
   margin-left: 12px;
   padding-left: 8px;
