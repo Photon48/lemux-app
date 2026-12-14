@@ -52,8 +52,8 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 // ---------- what the app itself remembers ----------
 // archived: hidden from the list. replaced: a session a tiny copy took the
 // place of (original → copy); the original stays on disk and is never shown.
-// parent: the session a branch was forked from.
-// marks: the words a branch was started from, by branch.
+// parent: the session a side quest was forked from.
+// marks: the words a side quest was started from, by side quest.
 type Store = {
   archived: string[];
   replaced: Record<string, string>;
@@ -440,7 +440,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       ...(at ? { resumeAt: at } : {}),
       ...(fork ? { fork: { parent: fork } } : fresh ? { fresh: true } : {}),
     })
-      // a branch starts as a copy, name included: name it for what it was asked
+      // a side quest starts as a copy, name included: name it for what it was asked
       .then(() => fork && rename(id, (str(b.name) || text).replace(/\s+/g, ' ').slice(0, 60)))
       .catch((e: unknown) => broadcast({ type: 'error', sid: id, message: String(e) }));
     return json(res, 200, { ok: true });
@@ -487,7 +487,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
   }
   if (S.isLive(id)) return json(res, 409, { error: 'this session is still working' });
   if (p === '/api/delete') {
-    // A session goes together with its branches, and theirs; a tiny copy
+    // A session goes together with its side quests, and theirs; a tiny copy
     // goes together with the originals it stands for.
     const st = load();
     const all = [id];
@@ -499,7 +499,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
         if (all.includes(parent) && !all.includes(child)) more = !!all.push(child);
     }
     if (all.some((x) => S.isLive(x)))
-      return json(res, 409, { error: 'one of its branches is still working' });
+      return json(res, 409, { error: 'one of its side quests is still working' });
     all.forEach(closeCli);
     all.forEach(remove);
     save((s) => {
@@ -583,7 +583,7 @@ function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
     if (ask) had.term.write(ask + '\r');
     return had;
   }
-  // a branch: the parent's whole conversation under a new id, named for its first question
+  // a side quest: the parent's whole conversation under a new id, named for its first question
   const fork = isId(q.get('fork')) && fs.existsSync(fileOf(q.get('fork')!)) ? q.get('fork')! : '';
   const how = fs.existsSync(fileOf(id))
     ? ['--resume', id]

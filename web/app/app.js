@@ -290,7 +290,7 @@ function renderList() {
       h('button', {
         className: 'more',
         textContent: '⋯',
-        title: 'Rename, branch, compact, archive, delete',
+        title: 'Rename, side quest, compact, archive, delete',
         onclick: (e) => sessionMenu(s, e),
       })
     );
@@ -350,7 +350,7 @@ function renderHead() {
     ' › ',
     h('span', {
       className: 'here',
-      textContent: s?.title || (st.fork ? 'new branch' : 'new session'),
+      textContent: s?.title || (st.fork ? 'new side quest' : 'new session'),
       title: s ? 'click to rename' : '',
       onclick: () => s && rename(s),
     })
@@ -389,7 +389,7 @@ function renderSession(force) {
     h('p', {
       className: 'empty',
       textContent: parent
-        ? `A branch of “${parent.title}”. It starts out knowing everything that session knows.`
+        ? `A side quest of “${parent.title}”. It starts out knowing everything that session knows.`
         : `A new session in ${folder()}.`,
     });
   keepBottom(() => {
@@ -409,11 +409,11 @@ function renderSession(force) {
 }
 
 // ---------- highlights ----------
-// The words a branch started from, found again in what cc wrote. Markdown has
+// The words a side quest started from, found again in what cc wrote. Markdown has
 // turned them into several elements by now, so the search runs over the text
 // nodes and forgives whatever whitespace the tags put between the words.
 const wordsRe = (excerpt) => new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'));
-// the branches started from this session's words, and the words this session itself came from
+// the side quests started from this session's words, and the words this session itself came from
 function spots() {
   const me = byId(st.cur);
   const from = st.sessions
@@ -443,7 +443,7 @@ function findIn(excerpt) {
   }
 }
 
-// Light them up: each branch's words in this session with the way into it,
+// Light them up: each side quest's words in this session with the way into it,
 // and the words this session itself came from with the way back.
 function light() {
   for (const old of document.querySelectorAll('#col .sq')) old.remove();
@@ -467,7 +467,7 @@ function light() {
   lightCli();
 }
 
-// Select something cc wrote and the bar offers to branch on it.
+// Select something cc wrote and the bar offers a side quest on it.
 const bar = $('#askbar');
 let picked = null;
 function hideBar() {
@@ -503,7 +503,7 @@ $('#ask-go').onclick = async () => {
   hideBar();
   const text = `Re “${excerpt}”: ${question || 'tell me more about this.'}`;
   const more = { excerpt, name: (question || excerpt).slice(0, 60) };
-  if (view === 'terminal') st.start = { cmd: text, ...more }; // the branch's CLI starts on the question
+  if (view === 'terminal') st.start = { cmd: text, ...more }; // the side quest's CLI starts on the question
   await open(crypto.randomUUID(), parent);
   if (view === 'web') void say(text, more);
 };
@@ -744,7 +744,7 @@ async function showCli(id) {
   setTimeout(loadList, 1500);
 }
 
-// The words branches started from, lit in the terminal too. The CLI redraws
+// The words side quests started from, lit in the terminal too. The CLI redraws
 // its screen as it pleases, so they are looked for again each time it goes quiet.
 function lightCli() {
   for (const old of document.querySelectorAll('#cli-body > .cli-pill')) old.remove();
@@ -779,7 +779,7 @@ function lightCli() {
       mark(y, a - at, b - a, { backgroundColor: '#5a4710', foregroundColor: '#ffd978' });
       if (first < 0) first = y;
     });
-    // The way into the branch (or back) sits in the margin beside the line the
+    // The way into the side quest (or back) sits in the margin beside the line the
     // words start on, so it never covers what the CLI wrote; it opens out on hover.
     const row = first - buf.viewportY;
     if (row < 0 || row >= x.rows) continue;
@@ -793,7 +793,7 @@ function lightCli() {
     $('#cli-body').append(pill);
   }
 }
-// Select something in the terminal and the same bar offers to branch on it.
+// Select something in the terminal and the same bar offers a side quest on it.
 // The CLI does its own selecting and copies what was selected, so the copy
 // is the signal (as it was for the tmux lemux); an Option-drag, which selects
 // in the terminal itself, is read directly.
@@ -828,7 +828,7 @@ function copied(data) {
 let closeTerminal = () => {};
 const terminal = guard(async (ask = '', { id = st.cur, run = '' } = {}) => {
   if (id === st.cur ? working() : byId(id)?.state === 'busy') return toast('cc is still working');
-  if (st.fork && !byId(id) && view === 'web') return toast('Ask the branch something first');
+  if (st.fork && !byId(id) && view === 'web') return toast('Ask the side quest something first');
   $('#term-title').textContent = `${run ? 'Compacting' : 'Terminal'} · ${byId(id)?.title || 'new session'}`;
   $('#term').hidden = false;
   const t = await connect($('#term-body'), { id, run, cmd: ask }, (copy) => {
@@ -905,15 +905,15 @@ document.addEventListener('click', () => ($('#menu').hidden = true));
 
 function sessionMenu(s, e) {
   e.stopPropagation();
-  // deleting a session takes its branches with it, and theirs
+  // deleting a session takes its side quests with it, and theirs
   const under = (id) => st.sessions.filter((x) => x.parent === id).reduce((n, x) => n + 1 + under(x.id), 0);
-  const branches = under(s.id);
+  const quests = under(s.id);
   menu(e.currentTarget, [
     ['Rename', () => rename(s)],
     [
-      'Branch',
+      'Side quest',
       () => {
-        if (view === 'terminal') st.start = { name: `${s.title} · branch`.slice(0, 60) };
+        if (view === 'terminal') st.start = { name: `${s.title} · side quest`.slice(0, 60) };
         fresh(s.id);
       },
     ],
@@ -932,7 +932,7 @@ function sessionMenu(s, e) {
       (btn) =>
         sure(
           btn,
-          branches ? `Trash it and its ${branches} branch${branches > 1 ? 'es' : ''}?` : 'Move to Trash?',
+          quests ? `Trash it and its ${quests} side quest${quests > 1 ? 's' : ''}?` : 'Move to Trash?',
           () => {
             void act('/api/delete', { id: s.id }).then(() => {
               if (s.id === st.cur) fresh();
