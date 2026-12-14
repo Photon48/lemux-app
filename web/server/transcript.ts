@@ -6,7 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { ArtifactResult, jsonIn, parseFenceOps } from './schemas.js';
 
-const PROJECTS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+export const PROJECTS = path.join(
+  process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
+  'projects'
+);
 
 export function munge(dir: string): string {
   return dir.replace(/[^A-Za-z0-9]/g, '-');
@@ -109,6 +112,7 @@ export type Block =
       id: string;
       name: string;
       summary: string;
+      input?: Record<string, unknown>; // what the tool was called with, long strings clipped
       result?: string;
       isError?: boolean;
       artifact?: { title?: string; url?: string; slug?: string; version?: string };
@@ -208,6 +212,7 @@ function parseTurns(file: string): Turn[] {
             id: b.id,
             name: b.name,
             summary: toolSummary(b.name, b.input),
+            input: clipInput(b.input),
           };
           toolIndex.set(b.id, t);
           blocks.push(t);
@@ -221,6 +226,17 @@ function parseTurns(file: string): Turn[] {
     }
   }
   return out;
+}
+
+// A tool's input as the page shows it: a Write or a publish can carry megabytes.
+export function clipInput(input: Record<string, unknown> | undefined, max = 6000) {
+  if (!input) return undefined;
+  return Object.fromEntries(
+    Object.entries(input).map(([k, v]) => [
+      k,
+      typeof v === 'string' && v.length > max ? v.slice(0, max) + '\n…' : v,
+    ])
+  );
 }
 
 function resultText(c: ToolResultBlock['content']): string {

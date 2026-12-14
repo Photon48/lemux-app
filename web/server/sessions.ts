@@ -121,7 +121,8 @@ export type RunOpts = {
   fork?: { parent: string };
   fresh?: boolean; // brand-new session (no resume)
   resumeAt?: string; // continue from this chain entry, leaving what came after it behind
-  reminder: string; // the per-turn note that rides beside the message
+  reminder?: string; // the per-turn note that rides beside the message
+  plain?: boolean; // an ordinary Claude Code session: no canvas contract (lemux-app)
 };
 
 export async function run(o: RunOpts): Promise<void> {
@@ -198,7 +199,11 @@ export async function run(o: RunOpts): Promise<void> {
       pathToClaudeCodeExecutable: CLAUDE_BIN,
       // snapshot: false — a resumed or forked session would otherwise reuse the
       // system prompt recorded at its first request, without the contract
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: RENDER_CONTRACT, snapshot: false },
+      systemPrompt: {
+        type: 'preset',
+        preset: 'claude_code',
+        ...(o.plain ? {} : { append: RENDER_CONTRACT, snapshot: false }),
+      },
       settingSources: ['user', 'project', 'local'],
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
@@ -214,19 +219,23 @@ export async function run(o: RunOpts): Promise<void> {
             ],
           },
         ],
-        UserPromptSubmit: [
-          {
-            hooks: [
-              () =>
-                Promise.resolve({
-                  hookSpecificOutput: {
-                    hookEventName: 'UserPromptSubmit' as const,
-                    additionalContext: o.reminder,
-                  },
-                }),
-            ],
-          },
-        ],
+        ...(o.reminder
+          ? {
+              UserPromptSubmit: [
+                {
+                  hooks: [
+                    () =>
+                      Promise.resolve({
+                        hookSpecificOutput: {
+                          hookEventName: 'UserPromptSubmit' as const,
+                          additionalContext: o.reminder,
+                        },
+                      }),
+                  ],
+                },
+              ],
+            }
+          : {}),
       },
     },
   });
