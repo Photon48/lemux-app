@@ -39,7 +39,7 @@ cd your-project && lemux-app       # the first run installs the node deps
   in the list; the original stays on disk.
 - **Archive** hides sessions, one at a time or everything older than a day, a
   week or a month. **Delete** moves the transcript to the Trash, branches included.
-- `@name` in a message points the session at another session's transcript file.
+- `@name` in a message points the session at another session's transcript file; dragging a session from the list does the same. Files and folders dropped on the conversation go in as their path.
 - Select words in an answer to branch on them; the words stay lit, with the way into the branch.
 - `/` lists the slash commands. Claude Code's own (`/context`, `/model`, `/mcp`, `/plugin`…) open the real `claude` in a sheet; skills and your own commands run in the conversation.
 - **Back to here** on any earlier turn makes it the latest; **Rewrite** on one of your messages goes back to it and changes it. Esc stops cc; stopped before it answered, your message comes back into the box.

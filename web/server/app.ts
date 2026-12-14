@@ -8,7 +8,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LEMUX_DIR } from './tree.js';
 import { PROJECTS, munge, turns, textOf, toolSummary, clipInput, resumePointBefore } from './transcript.js';
@@ -168,6 +168,50 @@ function replace(id: string, copy: string) {
   });
 }
 
+// A file or folder dropped on the page arrives without its path (browsers
+// keep that back), so it is found again by name: in this folder first, then
+// anywhere through Spotlight. It is recognised by its size and time, a
+// folder by what it holds.
+type Dropped = { name?: unknown; dir?: unknown; size?: unknown; mtime?: unknown; kids?: unknown };
+function isIt(p: string, d: Dropped): boolean {
+  try {
+    const st = fs.statSync(p);
+    const kids = Array.isArray(d.kids) ? d.kids.map(str) : [];
+    if (d.dir) return st.isDirectory() && kids.every((k) => fs.existsSync(path.join(p, path.basename(k))));
+    return st.isFile() && st.size === d.size && Math.abs(st.mtimeMs - Number(d.mtime)) < 2000;
+  } catch {
+    return false;
+  }
+}
+function named(dir: string, name: string, left = { n: 30000 }): string[] {
+  let all: fs.Dirent[] = [];
+  try {
+    all = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    /* not ours to read */
+  }
+  return all.flatMap((e) =>
+    left.n-- <= 0
+      ? []
+      : [
+          ...(e.name === name ? [path.join(dir, e.name)] : []),
+          ...(e.isDirectory() && e.name !== 'node_modules' && e.name !== '.git'
+            ? named(path.join(dir, e.name), name, left)
+            : []),
+        ]
+  );
+}
+async function locate(d: Dropped): Promise<string> {
+  const name = path.basename(str(d.name));
+  if (!name) return '';
+  const here = named(DIR, name).find((p) => isIt(p, d));
+  if (here) return here;
+  const spotlight = await new Promise<string[]>((done) =>
+    execFile('mdfind', ['-name', name], { timeout: 4000 }, (_e, out) => done(out.split('\n')))
+  );
+  return spotlight.find((p) => path.basename(p) === name && isIt(p, d)) ?? '';
+}
+
 // ---------- http ----------
 function json(res: http.ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
@@ -305,6 +349,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       .then(() => fork && rename(id, (str(b.name) || text).replace(/\s+/g, ' ').slice(0, 60)))
       .catch((e: unknown) => broadcast({ type: 'error', sid: id, message: String(e) }));
     return json(res, 200, { ok: true });
+  }
+  if (p === '/api/locate') {
+    const items = (Array.isArray(b.items) ? b.items : []).slice(0, 20) as Dropped[];
+    return json(res, 200, { paths: await Promise.all(items.map(locate)) });
   }
   if (p === '/api/upload') {
     const name = (str(b.name) || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80);

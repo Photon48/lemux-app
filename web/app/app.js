@@ -277,6 +277,8 @@ function renderList() {
       })
     );
     el.dataset.id = s.id;
+    el.draggable = true; // onto the conversation, to refer to it
+    el.ondragstart = (e) => e.dataTransfer.setData('application/x-lemux-session', s.id);
     return el;
   };
   const kidsOf = (s) => live.filter((k) => k.parent === s.id);
@@ -767,25 +769,26 @@ function sessionMenu(s, e) {
   ]);
 }
 
-// "@" in the box, or the button: point this session at another one
+// Point this session at another one: "@name" goes into the message, in place
+// of an "@…" being typed, and the session is remembered as referred to.
+function refer(s) {
+  const at = input.selectionStart;
+  const before = input.value.slice(0, at).replace(/(^|\s)@[^\s@]*$/, '$1');
+  const pad = before && !/\s$/.test(before) ? ' ' : '';
+  input.value = `${before}${pad}@${s.title} ${input.value.slice(at)}`;
+  input.selectionStart = input.selectionEnd = before.length + pad.length + s.title.length + 2;
+  st.refs.push(s);
+  input.focus();
+  grow();
+}
+// "@" in the box, or the button
 function pickSession(anchor, query = '') {
   const found = st.sessions
     .filter((s) => s.id !== st.cur && s.title.toLowerCase().includes(query.toLowerCase()))
     .slice(0, 12);
   menu(
     anchor,
-    found.map((s) => [
-      s.title,
-      () => {
-        const at = input.selectionStart;
-        const before = input.value.slice(0, at).replace(/(^|\s)@[^\s@]*$/, '$1');
-        input.value = `${before}@${s.title} ${input.value.slice(at)}`;
-        input.selectionStart = input.selectionEnd = before.length + s.title.length + 2;
-        st.refs.push(s);
-        input.focus();
-        grow();
-      },
-    ])
+    found.map((s) => [s.title, () => refer(s)])
   );
   $('#menu').firstChild?.classList.add('on');
 }
@@ -878,20 +881,77 @@ $('#arch-older').onclick = (e) => {
     ])
   );
 };
-$('#attach').onclick = () => $('#file').click();
-$('#file').onchange = guard(async (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  const data = await new Promise((done) => {
-    const r = new FileReader();
-    r.onload = () => done(r.result.split(',')[1]);
-    r.readAsDataURL(f);
-  });
-  const j = await api('/api/upload', { name: f.name, data });
-  input.value += (input.value && !/\s$/.test(input.value) ? '\n' : '') + j.path + ' ';
-  e.target.value = '';
-  grow();
+// ---------- bringing things in ----------
+// Files and folders, dropped or picked, go into the message as their path; a
+// session dragged from the list goes in as a reference to it.
+function insert(text) {
+  const at = input.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, at);
+  const pad = before && !/\s$/.test(before) ? ' ' : '';
+  input.value = `${before}${pad}${text} ${input.value.slice(at)}`;
+  input.selectionStart = input.selectionEnd = before.length + pad.length + text.length + 1;
   input.focus();
+  grow();
+}
+// The page is not told where a file lives, so the server finds it again; one
+// it cannot find is copied into the project instead.
+const attach = guard(async (things) => {
+  const items = await Promise.all(
+    things.map(async ({ file, entry }) =>
+      entry?.isDirectory
+        ? {
+            name: entry.name,
+            dir: true,
+            kids: await new Promise((done) =>
+              entry.createReader().readEntries(
+                (kids) => done(kids.slice(0, 20).map((k) => k.name)),
+                () => done([])
+              )
+            ),
+          }
+        : { name: file.name, size: file.size, mtime: file.lastModified }
+    )
+  );
+  const { paths } = await api('/api/locate', { items });
+  for (const [n, found] of paths.entries()) {
+    let p = found;
+    if (!p && items[n].dir) toast(`Could not find where “${items[n].name}” is`, 4000);
+    else if (!p) {
+      const data = await new Promise((done) => {
+        const r = new FileReader();
+        r.onload = () => done(r.result.split(',')[1]);
+        r.readAsDataURL(things[n].file);
+      });
+      p = (await api('/api/upload', { name: items[n].name, data })).path;
+    }
+    if (p) insert(/\s/.test(p) ? `"${p}"` : p);
+  }
+});
+$('#attach').onclick = () => $('#file').click();
+$('#file').onchange = (e) => {
+  void attach([...e.target.files].map((file) => ({ file })));
+  e.target.value = '';
+};
+const main = $('.main');
+main.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  main.classList.add('dropping');
+});
+main.addEventListener(
+  'dragleave',
+  (e) => main.contains(e.relatedTarget) || main.classList.remove('dropping')
+);
+main.addEventListener('drop', (e) => {
+  e.preventDefault();
+  main.classList.remove('dropping');
+  const s = byId(e.dataTransfer.getData('application/x-lemux-session'));
+  if (s) return s.id !== st.cur && refer(s);
+  // entries must be read now: the drop's data is gone once this handler returns
+  void attach(
+    [...e.dataTransfer.items]
+      .filter((i) => i.kind === 'file')
+      .map((i) => ({ entry: i.webkitGetAsEntry?.(), file: i.getAsFile() }))
+  );
 });
 
 // ---------- live ----------

@@ -826,3 +826,9 @@ button.link {
   flex: 1;
   min-height: 0;
 }
+
+/* something is being dragged over the conversation */
+.main.dropping .box {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+}
