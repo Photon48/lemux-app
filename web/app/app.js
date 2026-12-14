@@ -1165,4 +1165,11 @@ for (const b of $('#view').children)
 
 await loadList();
 const wanted = location.hash.slice(1);
-void open(byId(wanted) ? wanted : st.sessions.find((s) => !s.archived)?.id || crypto.randomUUID());
+const first = byId(wanted) ? wanted : st.sessions.find((s) => !s.archived)?.id || crypto.randomUUID();
+// Opening the page must not start a CLI on a session by itself: that session
+// may be open in a terminal somewhere else. One already running here is come back to.
+if (view === 'web' || byId(first)?.live || !st.sessions.length) void open(first);
+else
+  $('#cli-body').replaceChildren(
+    h('p', { className: 'empty', textContent: 'Pick a session on the left, or start a new one.' })
+  );
