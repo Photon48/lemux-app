@@ -584,15 +584,14 @@ async function needsTerminal(text) {
   return !known || known.about?.includes('opens the terminal') || (!rest && SCREENS.includes(known.name));
 }
 let closeTerminal = () => {};
-const terminal = guard(async (ask = '') => {
-  const id = st.cur;
-  if (working()) return toast('cc is still working');
+const terminal = guard(async (ask = '', { id = st.cur, run = '' } = {}) => {
+  if (id === st.cur ? working() : byId(id)?.state === 'busy') return toast('cc is still working');
   if (st.fork && !byId(id)) return toast('Ask the branch something first');
   const [{ Terminal }, { FitAddon }] = await Promise.all([
     import('/vendor/xterm.mjs'),
     import('/vendor/addon-fit.mjs'),
   ]);
-  $('#term-title').textContent = `Terminal · ${byId(id)?.title || 'new session'}`;
+  $('#term-title').textContent = `${run ? 'Compacting' : 'Terminal'} · ${byId(id)?.title || 'new session'}`;
   $('#term').hidden = false;
   const x = new Terminal({
     fontFamily: 'ui-monospace, Menlo, monospace',
@@ -605,7 +604,7 @@ const terminal = guard(async (ask = '') => {
   x.open($('#term-body'));
   fit.fit();
   const ws = new WebSocket(
-    `ws://${location.host}/api/term?id=${id}&cols=${x.cols}&rows=${x.rows}&cmd=${encodeURIComponent(ask)}`
+    `ws://${location.host}/api/term?id=${id}&cols=${x.cols}&rows=${x.rows}&run=${run}&cmd=${encodeURIComponent(ask)}`
   );
   const refit = () => fit.fit();
   ws.onmessage = (m) => x.write(m.data);
@@ -613,27 +612,34 @@ const terminal = guard(async (ask = '') => {
   x.onResize((size) => ws.readyState === 1 && ws.send(JSON.stringify({ r: [size.cols, size.rows] })));
   addEventListener('resize', refit);
   // Done, or claude exiting on its own: back to the conversation, read again from the transcript
-  closeTerminal = () => {
+  closeTerminal = (copy) => {
     closeTerminal = () => {};
     removeEventListener('resize', refit);
     ws.close();
     x.dispose();
     $('#term').hidden = true;
-    void loadList().then(() => id === st.cur && open(id));
+    // a tiny copy takes the place of the session it was made from
+    void loadList().then(() => id === st.cur && open(copy || id));
   };
-  ws.onclose = () => closeTerminal();
+  ws.onclose = (e) => closeTerminal(e.reason);
   x.focus();
 });
 
-const compact = guard(async (id) => {
-  toast('Compacting…', 60000);
-  const j = await api('/api/compact', { id });
-  toast('Compacted');
-  await loadList();
-  if (st.cur === id) await open(j.id);
-  $('#report').src = '/api/report/' + j.id;
-  $('#modal').hidden = false;
-});
+// Compacting happens in the terminal sheet, the way /tinify-claude looks in the CLI.
+const compact = (id) => terminal('', { id, run: 'compact' });
+
+// Asked twice: the first click turns the button into the question.
+function sure(btn, question, yes) {
+  if (btn.dataset.sure) {
+    delete btn.dataset.sure;
+    btn.textContent = btn.dataset.was;
+    return yes();
+  }
+  Object.assign(btn.dataset, { sure: 1, was: btn.textContent });
+  btn.textContent = question;
+  setTimeout(() => btn.dataset.sure && sure(btn, '', () => {}), 4000);
+  return 'stay';
+}
 
 function rename(s) {
   const name = document.querySelector(`.row[data-id="${s.id}"] .name`);
@@ -683,20 +689,16 @@ function sessionMenu(s, e) {
   menu(e.currentTarget, [
     ['Rename', () => rename(s)],
     ['Branch', () => fresh(s.id)],
-    ['Compact', () => void compact(s.id)],
+    ['Compact', (btn) => sure(btn, 'Compact: are you sure?', () => void compact(s.id))],
     [s.archived ? 'Unarchive' : 'Archive', () => void act('/api/archive', { ids: [s.id], on: !s.archived })],
     [
       'Delete',
-      (btn) => {
-        if (!btn.dataset.sure) {
-          btn.dataset.sure = 1;
-          btn.textContent = 'Move to Trash?';
-          return 'stay';
-        }
-        void act('/api/delete', { id: s.id }).then(() => {
-          if (s.id === st.cur) fresh();
-        });
-      },
+      (btn) =>
+        sure(btn, 'Move to Trash?', () => {
+          void act('/api/delete', { id: s.id }).then(() => {
+            if (s.id === st.cur) fresh();
+          });
+        }),
       'danger',
     ],
   ]);
@@ -783,10 +785,9 @@ input.addEventListener('keydown', (e) => {
 });
 $('#send').onclick = send;
 $('#new').onclick = () => fresh();
-$('#compact').onclick = () => void compact(st.cur);
+$('#compact').onclick = (e) => sure(e.currentTarget, 'Are you sure?', () => void compact(st.cur));
 $('#terminal').onclick = () => void terminal();
 $('#term-x').onclick = () => closeTerminal();
-$('#modal-x').onclick = () => ($('#modal').hidden = true);
 $('#at').onclick = (e) => {
   e.stopPropagation();
   pickSession(e.currentTarget);

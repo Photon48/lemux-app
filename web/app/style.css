@@ -684,11 +684,6 @@ summary {
 .sheet > button {
   align-self: flex-end;
 }
-.sheet iframe {
-  flex: 1;
-  border: 0;
-  border-radius: 8px;
-}
 .toast {
   position: fixed;
   left: 50%;

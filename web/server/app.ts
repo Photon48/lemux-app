@@ -8,7 +8,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LEMUX_DIR } from './tree.js';
 import { PROJECTS, munge, turns, textOf, toolSummary, clipInput, resumePointBefore } from './transcript.js';
@@ -156,31 +156,13 @@ function remove(id: string) {
   metas.delete(id);
 }
 
-const reports = new Map<string, string>(); // tiny copy → its savings page
-
-// tinify-claude makes the copy; the copy takes the original's place in the list.
-function compact(id: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!fs.existsSync(TINIFY))
-      return reject(new Error('tinify-claude is not installed (github.com/Photon48/tinify-claude)'));
-    execFile(
-      TINIFY,
-      ['--session', id, '--no-open', '--no-animation'],
-      { cwd: DIR },
-      (err, stdout, stderr) => {
-        const copy = /\/resume ([0-9a-f-]{36})/.exec(stdout)?.[1];
-        if (err || !copy) return reject(new Error(stderr.trim() || stdout.trim() || 'tinify-claude failed'));
-        const report = /^\s*report\s+(.+)$/m.exec(stdout)?.[1];
-        if (report) reports.set(copy, report);
-        save((s) => {
-          s.replaced[id] = copy;
-          if (s.parent[id]) s.parent[copy] = s.parent[id];
-          if (s.marks[id]) s.marks[copy] = s.marks[id];
-          if (s.archived.includes(id)) s.archived.push(copy);
-        });
-        resolve(copy);
-      }
-    );
+// A tiny copy made by tinify-claude takes the original's place in the list.
+function replace(id: string, copy: string) {
+  save((s) => {
+    s.replaced[id] = copy;
+    if (s.parent[id]) s.parent[copy] = s.parent[id];
+    if (s.marks[id]) s.marks[copy] = s.marks[id];
+    if (s.archived.includes(id)) s.archived.push(copy);
   });
 }
 
@@ -274,10 +256,6 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
         asking: S.pendingPermissions(id),
       });
     }
-    if (p.startsWith('/api/report/') && reports.has(id)) {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      return void res.end(fs.readFileSync(reports.get(id)!));
-    }
     return json(res, 404, { error: 'not found' });
   }
   const b = await readBody(req);
@@ -340,7 +318,6 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     return json(res, 200, { ok: true });
   }
   if (S.isLive(id)) return json(res, 409, { error: 'this session is still working' });
-  if (p === '/api/compact') return json(res, 200, { id: await compact(id) });
   if (p === '/api/delete') {
     // a tiny copy goes together with the originals it stands for
     const st = load();
@@ -424,6 +401,8 @@ server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url || '/', 'http://localhost');
   const id = url.searchParams.get('id');
   const ask = url.searchParams.get('cmd');
+  const compacting = url.searchParams.get('run') === 'compact';
+  const made = path.join(os.tmpdir(), `lemux-app-${id}.copy`);
   if (!trusted(req) || url.pathname !== '/api/term' || !isId(id) || S.isLive(id)) return socket.destroy();
   wss.handleUpgrade(req, socket, head, (ws) => {
     try {
@@ -431,24 +410,42 @@ server.on('upgrade', (req, socket, head) => {
     } catch {
       /* built from source: no prebuilt helper */
     }
-    const term = pty.spawn(
-      S.CLAUDE_BIN,
-      [
-        '--dangerously-skip-permissions',
-        fs.existsSync(fileOf(id)) ? '--resume' : '--session-id',
-        id,
-        ...(ask ? [ask] : []),
-      ],
-      {
-        name: 'xterm-256color',
-        cols: Number(url.searchParams.get('cols')) || 100,
-        rows: Number(url.searchParams.get('rows')) || 30,
-        cwd: DIR,
-        env: process.env,
-      }
-    );
+    const size = {
+      name: 'xterm-256color',
+      cols: Number(url.searchParams.get('cols')) || 100,
+      rows: Number(url.searchParams.get('rows')) || 30,
+      cwd: DIR,
+      env: process.env,
+    };
+    // Compacting is tinify-claude itself in the sheet, animation and all, as
+    // /tinify-claude shows it in the CLI; it leaves the copy's id in a file.
+    if (compacting && !fs.existsSync(TINIFY))
+      return ws.send('tinify-claude is not installed (github.com/Photon48/tinify-claude)\r\n');
+    const term = compacting
+      ? pty.spawn(TINIFY, ['--session', id, '--no-open', '--relaunch', made], size)
+      : pty.spawn(
+          S.CLAUDE_BIN,
+          [
+            '--dangerously-skip-permissions',
+            fs.existsSync(fileOf(id)) ? '--resume' : '--session-id',
+            id,
+            ...(ask ? [ask] : []),
+          ],
+          size
+        );
     term.onData((d) => ws.send(d));
-    term.onExit(() => ws.close());
+    term.onExit(() => {
+      let copy = '';
+      try {
+        copy = fs.readFileSync(made, 'utf8').trim();
+        fs.unlinkSync(made);
+      } catch {
+        /* no copy was made */
+      }
+      if (!compacting || !isId(copy)) return ws.close();
+      replace(id, copy);
+      ws.close(1000, copy);
+    });
     ws.on('close', () => term.kill());
     ws.on('message', (raw) => {
       try {
