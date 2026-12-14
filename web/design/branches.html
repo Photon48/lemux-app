@@ -152,6 +152,15 @@ button { font: inherit; color: inherit; cursor: pointer; background: none; borde
 .arr { flex: none; width: 7px; font-size: 11px; font-style: normal; color: var(--ink-2); text-align: center; }
 .row.fwd { opacity: .55; font-style: italic; }
 .row.fwd .go { font-style: normal; }
+.bi { width: 12px; height: 12px; fill: currentColor; vertical-align: -1px; flex: none; }
+.q { width: 100%; margin: 0 0 4px; padding: 4px 8px; font: 12.5px var(--body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; outline: none; }
+.q:focus { border-color: var(--accent); }
+.dsep { font: 600 10px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); padding: 8px 7px 4px; margin-top: 3px; border-top: 1px solid var(--line); }
+.brow.mg, .lane.mg { opacity: .55; }
+.del { font-size: 11px; color: var(--bad); padding: 0 2px; }
+.del:hover { text-decoration: underline; }
+.newb.all { border-top: 0; margin-top: 0; font-weight: 400; }
+.newb.all:hover { text-decoration: underline; }
 .more { align-self: center; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
 .conn { position: absolute; border-left: 1.5px solid var(--ink-2); border-bottom: 1.5px solid var(--ink-2); border-bottom-left-radius: 10px; opacity: .45; pointer-events: none; }
 .clab { position: absolute; font-size: 10.5px; color: var(--ink-2); background: var(--bg); padding: 0 4px; white-space: nowrap; pointer-events: none; }
@@ -194,18 +203,20 @@ button { font: inherit; color: inherit; cursor: pointer; background: none; borde
 
 <script>
 const $ = (s) => document.querySelector(s);
+const BI = '<svg class="bi" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.25a2.25 2.25 0 1 1 3 2.122V6A2.5 2.5 0 0 1 10 8.5H6a1 1 0 0 0-1 1v1.128a2.251 2.251 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.5 0v1.836A2.493 2.493 0 0 1 6 7h4a1 1 0 0 0 1-1v-.628A2.25 2.25 0 0 1 9.5 3.25Zm-6 0a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm8.25-.75a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5ZM4.25 12a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Z"/></svg>'; // git branch icon
 const CAP = {
   A: 'You are always in one branch; the list shows only its sessions.',
   B: 'Every branch is visible at once, as a lane you open.',
   C: 'See everything across branches at a glance; click to go.',
 };
-const DAYS = ['Today', 'Yesterday', 'Last 3 days'];
+const DAYS = ['Today', 'Yesterday', 'Last 3 days', 'Last week'];
 // A branch: a git branch in its own folder, made for a spec; the session that wrote it moves there.
 const BR = [
   { k: 'main', home: 1, desc: '~/Documents/weather · the project folder', when: 'today' },
-  { k: 'offline-cache', desc: 'Forecasts with no signal', from: 'Offline forecast spec', made: 'today 17:40', ahead: 12, changed: 3, when: 'today' },
-  { k: 'docs-tidy', desc: 'Tidy the docs folder', from: 'Tidy the docs folder', made: 'yesterday', ahead: 4, changed: 0, when: 'yesterday' },
-  { k: 'storm-alerts', desc: 'Alerts before a storm', from: 'Storm alert notes', made: '3 days ago', ahead: 0, changed: 0, when: '3 days ago', stale: 1 },
+  { k: 'offline-cache', desc: 'Forecasts with no signal', from: 'Offline forecast spec', made: 'today 17:40', ahead: 12, behind: 2, changed: 3, when: 'today' },
+  { k: 'docs-tidy', desc: 'Tidy the docs folder', from: 'Tidy the docs folder', made: 'yesterday', ahead: 4, behind: 0, changed: 0, when: 'yesterday' },
+  { k: 'storm-alerts', desc: 'Alerts before a storm', from: 'Storm alert notes', made: '3 days ago', ahead: 0, behind: 5, changed: 0, when: '3 days ago', stale: 1 },
+  { k: 'chart-labels', desc: 'Hourly chart label fixes', merged: '5 days ago', ahead: 0, behind: 0, changed: 0, when: '5 days ago' },
 ];
 // b: branch · d: day index · st: busy | open | '' (not open) · fwd: the session started here and moved to that branch · sq: side quest
 const S = [
@@ -224,10 +235,12 @@ const S = [
   { t: 'Tidy the docs folder', b: 'docs-tidy', d: 1 },
   { t: 'Docs index page', b: 'docs-tidy', d: 2 },
   { t: 'Storm alert notes', b: 'storm-alerts', d: 2 },
+  { t: 'Hourly chart label fixes', b: 'chart-labels', d: 3 },
 ];
 const T = { // what the quiet sessions last said
-  main: ['Draft a release checklist for the first release.', 'Wrote <b>docs/release-checklist.md</b>: 14 steps, from the store listing to smoke tests.', 'Two steps wait on <b>⑂ offline-cache</b>.'],
-  'docs-tidy': ['Give each guide its own folder under docs.', 'Moved 9 guides; each folder has <b>README.md</b> and <b>notes/</b>.', '4 commits on <b>⑂ docs-tidy</b>; nothing left to change.'],
+  main: ['Draft a release checklist for the first release.', 'Wrote <b>docs/release-checklist.md</b>: 14 steps, from the store listing to smoke tests.', 'Two steps wait on <b>' + BI + ' offline-cache</b>.'],
+  'docs-tidy': ['Give each guide its own folder under docs.', 'Moved 9 guides; each folder has <b>README.md</b> and <b>notes/</b>.', '4 commits on <b>' + BI + ' docs-tidy</b>; nothing left to change.'],
+  'chart-labels': ['Fix the hourly chart labels on small screens.', 'Fixed the overlap in <b>src/chart/Labels.tsx</b>; merged into main.', 'Nothing left on this branch.'],
   'storm-alerts': ['Note when a storm alert should be sent.', 'Wrote <b>docs/storm-alerts.md</b>: watch, warning, all clear.', 'Nothing built yet.'],
 };
 const of = (k) => S.filter((s) => s.b === k);
@@ -237,10 +250,10 @@ const count = (list) => list.reduce((n, s) => n + (s.fwd ? 0 : 1 + (s.kids ? s.k
 const bst = (k) => all().some((s) => s.b === k && s.st === 'busy') ? 'busy' : all().some((s) => s.b === k && s.st === 'open') ? 'open' : '';
 
 let v = 'A', cur = 'offline-cache', drop = true, flash = '';
-const pick = { main: 'Release checklist', 'offline-cache': 'Offline forecast spec', 'docs-tidy': 'Tidy the docs folder', 'storm-alerts': 'Storm alert notes' };
+const pick = { main: 'Release checklist', 'offline-cache': 'Offline forecast spec', 'docs-tidy': 'Tidy the docs folder', 'storm-alerts': 'Storm alert notes', 'chart-labels': 'Hourly chart label fixes' };
 
 function row(s) {
-  if (s.fwd) return `<div class="row fwd${flash === s.t ? ' flash' : ''}" data-go="${s.fwd}" data-s="${s.t}" title="moved to ⑂ ${s.fwd}"><span class="arr">→</span><span class="name">${s.t}</span><span class="go">→ ⑂ ${s.fwd}</span></div>`;
+  if (s.fwd) return `<div class="row fwd${flash === s.t ? ' flash' : ''}" data-go="${s.fwd}" data-s="${s.t}" title="moved to branch ${s.fwd}"><span class="arr">→</span><span class="name">${s.t}</span><span class="go">→ ${BI} ${s.fwd}</span></div>`;
   const cls = (pick[s.b] === s.t ? ' cur' : '') + (flash === s.t ? ' flash' : '');
   const kids = s.kids ? `<div class="kids">${s.kids.map(row).join('')}</div>` : '';
   return `<div class="row${cls}" data-b="${s.b}" data-s="${s.t}"${s.sq ? ' title="side quest"' : ''}><span class="dot ${s.st || ''}"></span><span class="name">${s.t}</span></div>${kids}`;
@@ -254,37 +267,47 @@ function days(list, light) {
   }).join('');
 }
 const fromLine = (k) => br(k).from ? `<button class="from" data-back="${br(k).from}" title="${br(k).from} started on main">← started on main</button>` : '';
-const summary = (b) => b.home ? `home · 7 sessions · 3 moved out to branches`
-  : `${b.ahead} ahead of main · ${b.changed ? b.changed + ' files changed' : 'clean'} · started on main ${b.made}`;
-const right = (b) => `${count(of(b.k))} session${count(of(b.k)) > 1 ? 's' : ''}${b.ahead ? ' · ' + b.ahead + ' ahead' : ''}`;
+const summary = (b) => b.home ? `default · 7 sessions · 3 moved out to branches` : b.merged ? `merged into main ${b.merged} · 0 ahead · 0 behind`
+  : `${b.ahead} ahead · ${b.behind} behind main · ${b.changed ? b.changed + ' files changed' : 'clean'} · started on main ${b.made}`;
+const sess = (b) => `${count(of(b.k))} session${count(of(b.k)) > 1 ? 's' : ''}`;
+const ab = (b) => b.home ? '' : `${b.ahead} ahead · ${b.behind} behind`;
+const live = BR.filter((b) => !b.merged), gone = BR.filter((b) => b.merged);
 
 function dropdown() {
-  return BR.map((b) => `<div class="brow${b.k === cur ? ' cur' : ''}" data-b="${b.k}"><span class="dot ${bst(b.k)}"></span>`
-    + `<span class="n">⑂ ${b.k}${b.home ? '<span class="home">home</span>' : ''}</span><span class="w">${b.when}</span>`
-    + `<span></span><span class="ds">${b.desc}</span><span class="ct">${right(b)}</span></div>`).join('')
-    + `<button class="newb">+ new branch…</button>`;
+  const brow = (b) => `<div class="brow${b.k === cur ? ' cur' : ''}${b.merged ? ' mg' : ''}" data-b="${b.k}" data-f="${(b.k + ' ' + b.desc).toLowerCase()}"><span class="dot ${bst(b.k)}"></span>`
+    + `<span class="n">${BI} ${b.k}${b.home ? '<span class="home">default</span>' : ''}${b.merged ? '<span class="home">merged</span>' : ''}</span>`
+    + (b.merged ? `<button class="del" title="visual only">delete</button>` : `<span class="w">${sess(b)} · ${b.when}</span>`)
+    + `<span></span><span class="ds">${b.desc}</span><span class="ct">${b.merged ? b.when : ab(b)}</span></div>`;
+  return `<input class="q" id="q" placeholder="Find a branch…" autocomplete="off">` + live.map(brow).join('')
+    + `<div class="dsep">Merged</div>` + gone.map(brow).join('')
+    + `<button class="newb">+ new branch…</button><button class="newb all" id="viewall">View all branches</button>`;
 }
 function lanes() {
-  return BR.map((b) => `<div class="lane${b.k === cur ? ' open' : ''}"><button class="lh" data-b="${b.k}"><span class="dot ${bst(b.k)}"></span>`
-    + `<span class="n">⑂ ${b.k}${b.home ? '<span class="home">home</span>' : ''}</span><span class="ct">${count(of(b.k))}${b.home ? '' : ' · ' + b.ahead + '↑'}</span>`
+  return BR.map((b) => `<div class="lane${b.k === cur ? ' open' : ''}${b.merged ? ' mg' : ''}"><button class="lh" data-b="${b.k}"><span class="dot ${bst(b.k)}"></span>`
+    + `<span class="n">${BI} ${b.k}${b.home ? '<span class="home">default</span>' : ''}</span><span class="ct">${b.merged ? '<span class="home">merged</span>' : count(of(b.k)) + (b.home ? '' : ` · ${b.ahead}↑ ${b.behind}↓`)}</span>`
     + `<span></span><span class="ds">${b.desc}</span></button>`
     + (b.k === cur ? `<div class="lb">${fromLine(b.k)}${days(of(b.k), true)}</div>` : '') + `</div>`).join('')
     + `<button class="newb">+ new branch…</button>`;
 }
 
-const card = (s, sq) => s.fwd ? `<div class="card fwd" data-b="${s.fwd}" data-s="${s.t}" title="moved to ⑂ ${s.fwd}"><span class="arr">→</span><span class="t">${s.t}</span></div>`
+const card = (s, sq) => s.fwd ? `<div class="card fwd" data-b="${s.fwd}" data-s="${s.t}" title="moved to branch ${s.fwd}"><span class="arr">→</span><span class="t">${s.t}</span></div>`
   : `<div class="card${sq ? ' sq' : ''}" data-b="${s.b}" data-s="${s.t}"${sq ? ' title="side quest"' : ''}><span class="dot ${s.st || ''}"></span><span class="t">${s.t}</span></div>`;
 function mapHTML() {
   const m = of('main').filter((s) => !s.fwd), f = of('main').filter((s) => s.fwd);
   let h = `<h1>Branches of weather</h1><p class="lede">Each branch lives in its own folder. A session starts on main, a branch is made for its spec, and the session moves there. Click to go.</p>`
-    + `<div class="mlane main"><div class="ml" data-b="main"><div class="n"><span class="dot ${bst('main')}"></span>⑂ main</div><span class="home" style="margin:0">home</span><div class="ds">7 sessions</div></div>`
+    + `<div class="mlane main"><div class="ml" data-b="main"><div class="n"><span class="dot ${bst('main')}"></span>${BI} main</div><span class="home" style="margin:0">default</span><div class="ds">7 sessions</div></div>`
     + `<div class="cards">${f.map((s) => card(s)).join('')}${m.slice(0, 3).map((s) => card(s)).join('')}<span class="more">+${m.length - 3} more</span></div></div>`;
-  BR.filter((b) => !b.home).reverse().forEach((b) => { // furthest-right source on top, so no line crosses a lane
-    const badges = (b.ahead ? `<span class="badge">${b.ahead} ahead</span>` : '') + (b.changed ? `<span class="badge">${b.changed} changed</span>` : `<span class="badge">clean</span>`);
+  BR.filter((b) => !b.home && !b.merged).reverse().forEach((b) => { // furthest-right source on top, so no line crosses a lane
+    const badges = `<span class="badge">${ab(b)}</span>` + (b.changed ? `<span class="badge">${b.changed} changed</span>` : `<span class="badge">clean</span>`);
     h += `<div class="mlane br${bst(b.k) === 'busy' ? ' busy' : ''}${b.stale ? ' stale' : ''}" data-from="${b.from}">`
-      + `<div class="ml" data-b="${b.k}"><div class="n"><span class="dot ${bst(b.k)}"></span>⑂ ${b.k}</div><div class="ds">${b.desc}</div><div>${badges}</div>`
+      + `<div class="ml" data-b="${b.k}"><div class="n"><span class="dot ${bst(b.k)}"></span>${BI} ${b.k}</div><div class="ds">${b.desc}</div><div>${badges}</div>`
       + `${b.stale ? '<div class="note">nothing for 3 days</div>' : ''}</div>`
       + `<div class="cards">${of(b.k).map((s) => s.kids ? `<div class="cstack">${card(s)}${s.kids.map((k) => card(k, 1)).join('')}</div>` : card(s)).join('')}</div></div>`;
+  });
+  gone.forEach((b) => {
+    h += `<div class="mlane br stale"><div class="ml" data-b="${b.k}"><div class="n"><span class="dot"></span>${BI} ${b.k}</div><div class="ds">${b.desc}</div>`
+      + `<div><span class="badge">merged</span></div><div class="note">merged into main ${b.merged} · delete branch</div></div>`
+      + `<div class="cards">${of(b.k).map((s) => card(s)).join('')}</div></div>`;
   });
   return h;
 }
@@ -312,7 +335,7 @@ function drawConns() { // elbow from under the forwarding card on main to the br
 }
 
 function term() {
-  const path = cur === 'main' ? '~/Documents/weather' : '~/Documents/weather · ⑂ ' + cur;
+  const path = cur === 'main' ? '~/Documents/weather' : '~/Documents/weather · ' + BI + ' ' + cur;
   const head = ` <span class="orange">✻</span> <b>Claude Code</b>               <span class="d">${path}</span>\n   <span class="d">Fable 5.2 · resumed "${pick[cur]}"</span>\n\n`;
   const box = `<span class="box">╭──────────────────────────────────────────────────────────────────────╮</span>\n`
     + `<span class="box">│</span> <span class="p">&gt;</span> <span class="cur"></span>                                                                 <span class="box">│</span>\n`
@@ -333,24 +356,25 @@ function show() {
   document.querySelectorAll('#seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
   $('#cap').textContent = CAP[v];
   const b = br(cur), s = all().find((x) => x.b === cur && !x.fwd && x.t === pick[cur]);
-  $('#sw').innerHTML = `<span class="dot ${bst(cur)}"></span><span class="pj">weather</span><span class="bn">⑂ ${cur}</span><span class="car">▾</span>`;
+  $('#sw').innerHTML = `<span class="dot ${bst(cur)}"></span><span class="pj">weather</span><span class="bn">${BI} ${cur}</span><span class="car">▾</span>`;
   $('#sw').classList.toggle('on', drop);
   $('#sw').setAttribute('aria-expanded', drop);
   $('#sum').textContent = summary(b);
   $('#drop').hidden = !drop || v === 'B';
   $('#drop').innerHTML = dropdown();
+  if (drop && v !== 'B') $('#q').focus();
   $('#h2').textContent = v === 'B' ? 'Branches' : 'Sessions';
-  $('#addS').title = 'new session in ⑂ ' + cur;
+  $('#addS').title = 'new session in branch ' + cur;
   $('#tree').innerHTML = v === 'B' ? lanes() : fromLine(cur) + days(of(cur), false);
   $('#brbtn').classList.toggle('on', v === 'C');
   $('#termwrap').hidden = v === 'C';
   $('#mapwrap').hidden = v !== 'C';
   if (v === 'C') {
     $('#crumbs').innerHTML = `<span>weather</span><span>›</span><span class="here">Branches</span>`;
-    $('#pill').innerHTML = `<span class="dot busy"></span>cc working in ⑂ offline-cache`;
+    $('#pill').innerHTML = `<span class="dot busy"></span>cc working in ${BI} offline-cache`;
     $('#map').innerHTML = mapHTML(); drawConns();
   } else {
-    $('#crumbs').innerHTML = `<span>weather</span><span>›</span><span>⑂ ${cur}</span><span>›</span><span class="here">${pick[cur]}</span>`;
+    $('#crumbs').innerHTML = `<span>weather</span><span>›</span><span>${BI} ${cur}</span><span>›</span><span class="here">${pick[cur]}</span>`;
     $('#pill').innerHTML = `<span class="dot ${s.st || ''}"></span>${s.st === 'busy' ? 'working' : s.st === 'open' ? 'open, quiet' : 'quiet'}`;
     $('#term').innerHTML = term();
   }
@@ -360,7 +384,15 @@ const goTo = (k, view) => { cur = k; if (view) { v = view; drop = false; } show(
 
 $('#seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; v = b.dataset.v; if (v === 'C') drop = false; show(); };
 $('#sw').onclick = () => { drop = !drop; show(); };
-$('#drop').onclick = (e) => { const r = e.target.closest('.brow'); if (r) { drop = false; goTo(r.dataset.b); } };
+$('#drop').oninput = (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  document.querySelectorAll('#drop .brow').forEach((r) => { r.hidden = !r.dataset.f.includes(q); });
+  $('#drop .dsep').hidden = !document.querySelector('#drop .brow.mg:not([hidden])');
+};
+$('#drop').onclick = (e) => {
+  if (e.target.closest('.del') || e.target.closest('.q')) return;
+  if (e.target.closest('#viewall')) { v = 'C'; drop = false; return show(); }
+  const r = e.target.closest('.brow'); if (r) { drop = false; goTo(r.dataset.b); } };
 document.addEventListener('click', (e) => { if (drop && v !== 'B' && !e.target.closest('#swrap') && !e.target.closest('#seg')) { drop = false; show(); } });
 $('#tree').addEventListener('click', (e) => {
   const back = e.target.closest('.from'), lh = e.target.closest('.lh'), r = e.target.closest('.row');
