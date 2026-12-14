@@ -512,6 +512,7 @@ const send = guard(() => {
   if (!text) return;
   input.value = '';
   grow();
+  if (/^\/(clear|new|reset)\b/.test(text)) return fresh(); // here, a clean slate is a new session
   return say(text);
 });
 
@@ -548,14 +549,17 @@ function menu(anchor, items) {
   const m = $('#menu');
   m.replaceChildren(
     ...items.map(([label, run, className = '']) =>
-      h('button', {
-        textContent: label,
-        className,
-        onclick: (e) => {
-          e.stopPropagation();
-          if (run(e.currentTarget) !== 'stay') m.hidden = true;
+      h(
+        'button',
+        {
+          className,
+          onclick: (e) => {
+            e.stopPropagation();
+            if (run(e.currentTarget) !== 'stay') m.hidden = true;
+          },
         },
-      })
+        label
+      )
     )
   );
   m.hidden = !items.length;
@@ -610,6 +614,28 @@ function pickSession(anchor, query = '') {
     ])
   );
 }
+// "/" at the start of the box: every command a session here can run, built-ins first
+let commands;
+async function pickCommand(query) {
+  const all = await (commands ??= api('/api/commands').catch(() => []));
+  const q = query.toLowerCase();
+  if (input.value !== '/' + query) return; // the person has typed on
+  const rank = (c) => (c.name.startsWith(q) ? 0 : 2) + (c.builtin ? 0 : 1);
+  menu(
+    input,
+    all
+      .filter((c) => c.name.toLowerCase().includes(q))
+      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
+      .slice(0, 40)
+      .map((c) => [
+        [h('b', { textContent: '/' + c.name }), h('small', { textContent: ' ' + (c.hint || c.about) })],
+        () => {
+          input.value = `/${c.name} `;
+          input.focus();
+        },
+      ])
+  );
+}
 function grow() {
   input.style.height = 'auto';
   input.style.height = input.scrollHeight + 'px';
@@ -618,7 +644,9 @@ function grow() {
 input.addEventListener('input', () => {
   grow();
   const typing = /(^|\s)@([^\s@]*)$/.exec(input.value.slice(0, input.selectionStart));
+  const slash = /^\/(\S*)$/.exec(input.value);
   if (typing) pickSession(input, typing[2]);
+  else if (slash) void pickCommand(slash[1]);
   else $('#menu').hidden = true;
 });
 input.addEventListener('keydown', (e) => {

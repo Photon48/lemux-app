@@ -37,8 +37,12 @@ type Rec = {
   timestamp?: string;
   isMeta?: boolean;
   isSidechain?: boolean;
+  subtype?: string;
+  content?: unknown; // a system record's own text
   message?: { role?: string; content?: unknown };
 };
+// what a slash command printed (/context, /model…): said to the person, not by the model
+const isLocal = (r: Rec) => r.type === 'system' && r.subtype === 'local_command';
 const isRec = (v: unknown): v is Rec =>
   typeof v === 'object' && v !== null && typeof (v as { type?: unknown }).type === 'string';
 
@@ -91,7 +95,9 @@ export function chain(file: string): Rec[] {
   const recs = readRecords(file);
   const by = new Map<string, Rec>();
   for (const r of recs) if (r.uuid) by.set(r.uuid, r);
-  const convo = recs.filter((r) => (r.type === 'user' || r.type === 'assistant') && !r.isSidechain);
+  const convo = recs.filter(
+    (r) => (r.type === 'user' || r.type === 'assistant' || isLocal(r)) && !r.isSidechain
+  );
   const leaf = convo[convo.length - 1];
   if (!leaf?.uuid) return [];
   const out: Rec[] = [];
@@ -140,7 +146,9 @@ export const textOf = (blocks: Block[]): string[] =>
 const TURNS_CACHE_MAX = 200;
 const turnsCache = new Map<string, { mtime: number; size: number; turns: Turn[] }>();
 
-export function turns(file: string): Turn[] {
+// commands: also keep slash commands and what they printed, as turns of their own.
+export function turns(file: string, commands = false): Turn[] {
+  const key = commands ? `${file}#commands` : file;
   let st: fs.Stats;
   try {
     st = fs.statSync(file);
@@ -148,21 +156,48 @@ export function turns(file: string): Turn[] {
     turnsCache.delete(file);
     return [];
   }
-  const hit = turnsCache.get(file);
+  const hit = turnsCache.get(key);
   if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.turns;
-  const fresh = parseTurns(file);
-  turnsCache.delete(file);
-  turnsCache.set(file, { mtime: st.mtimeMs, size: st.size, turns: fresh });
+  const fresh = parseTurns(file, commands);
+  turnsCache.delete(key);
+  turnsCache.set(key, { mtime: st.mtimeMs, size: st.size, turns: fresh });
   if (turnsCache.size > TURNS_CACHE_MAX) turnsCache.delete(turnsCache.keys().next().value!);
   return fresh;
 }
 
-function parseTurns(file: string): Turn[] {
+const ANSI = new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g'); // terminal colours in what a command printed
+const tagged = (s: string, tag: string) =>
+  new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(s)?.[1].replace(ANSI, '').trim() || '';
+
+function parseTurns(file: string, commands: boolean): Turn[] {
   const out: Turn[] = [];
   const toolIndex = new Map<string, Block & { kind: 'tool' }>();
   for (const r of chain(file)) {
     if (r.isMeta) continue;
     const content = r.message?.content;
+    if (commands) {
+      const raw = isLocal(r) ? r.content : content;
+      const s =
+        typeof raw === 'string'
+          ? raw
+          : blocksOf(raw)
+              .filter(isText)
+              .map((b) => b.text)
+              .join('\n');
+      const said = tagged(s, 'local-command-stdout') || tagged(s, 'local-command-stderr');
+      const name = r.type === 'user' ? tagged(s, 'command-name') : '';
+      const text =
+        said || [name && '/' + name.replace(/^\//, ''), tagged(s, 'command-args')].filter(Boolean).join(' ');
+      if (said || name) {
+        out.push({
+          role: said ? 'assistant' : 'user',
+          uuid: r.uuid!,
+          ts: r.timestamp,
+          blocks: [{ kind: 'text', text }],
+        });
+        continue;
+      }
+    }
     if (r.type === 'user') {
       if (typeof content === 'string') {
         const text = cleanUserText(content);

@@ -29,6 +29,25 @@ const CLAUDE_BIN =
     }
   })();
 
+// Every slash command a session here can run: built-ins, skills, the folder's
+// own. Asking needs a claude process; this one is given nothing to do and closed.
+export async function supportedCommands(dir: string) {
+  const q = query({
+    prompt: { [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<never>>(() => {}) }) },
+    options: {
+      cwd: dir,
+      pathToClaudeCodeExecutable: CLAUDE_BIN,
+      settingSources: ['user', 'project', 'local'],
+      persistSession: false,
+    },
+  });
+  try {
+    return await q.supportedCommands();
+  } finally {
+    q.close();
+  }
+}
+
 export type State = 'idle' | 'busy' | 'waiting' | 'done' | 'error';
 
 // The blocks of an answer the page shows: prose and tool calls, not thinking.

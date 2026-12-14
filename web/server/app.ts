@@ -11,7 +11,7 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LEMUX_DIR } from './tree.js';
-import { PROJECTS, munge, turns, firstUserText, toolSummary, clipInput } from './transcript.js';
+import { PROJECTS, munge, turns, textOf, toolSummary, clipInput } from './transcript.js';
 import * as S from './sessions.js';
 import { PermissionReplySchema } from './schemas.js';
 import { insideDir } from './paths.js';
@@ -58,6 +58,7 @@ function save(change: (s: Store) => void) {
 }
 
 // ---------- the list ----------
+const firstSaid = (f: string) => textOf(turns(f, true).find((t) => t.role === 'user')?.blocks ?? [])[0] ?? '';
 type Meta = { id: string; title: string; mtime: number; size: number };
 const metas = new Map<string, Meta>();
 
@@ -84,7 +85,7 @@ function meta(id: string): Meta | null {
       /* half-written line */
     }
   }
-  const title = custom || ai || firstUserText(f).replace(/\s+/g, ' ').slice(0, 60);
+  const title = custom || ai || firstSaid(f).replace(/\s+/g, ' ').slice(0, 60);
   if (!title) return null;
   const m = { id, title, mtime: st.mtimeMs, size: st.size };
   metas.set(id, m);
@@ -230,8 +231,28 @@ S.onEvent((e) =>
   )
 );
 
+// asked once, when the person first types "/"
+let commands: Promise<{ name: string; about: string; hint: string; builtin: boolean }[]> | undefined;
+const slashCommands = () =>
+  (commands ??= S.supportedCommands(DIR)
+    .then((all) =>
+      all
+        .filter((c) => !c.name.startsWith('_'))
+        .map((c) => ({
+          name: c.name,
+          about: c.description.replace(/\s+/g, ' ').slice(0, 110),
+          hint: c.argumentHint,
+          builtin: 'builtin' in c && c.builtin === true,
+        }))
+    )
+    .catch(() => {
+      commands = undefined;
+      return [];
+    }));
+
 async function api(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
   if (req.method === 'GET') {
+    if (p === '/api/commands') return json(res, 200, await slashCommands());
     if (p === '/api/sessions') return json(res, 200, { dir: DIR, sessions: list() });
     if (p === '/api/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -244,7 +265,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     if (p.startsWith('/api/session/') && isId(id)) {
       S.acknowledge(id);
       return json(res, 200, {
-        turns: turns(fileOf(id)),
+        turns: turns(fileOf(id), true),
         state: S.stateOf(id) ?? 'idle',
         asking: S.pendingPermissions(id),
       });
