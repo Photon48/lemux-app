@@ -43,6 +43,9 @@ const st = {
   refs: [],
 };
 let showOld = false;
+// terminal: the working area is the real claude CLI. web: the conversation drawn by the page.
+let view = new URLSearchParams(location.search).get('view') === 'web' ? 'web' : 'terminal';
+document.body.dataset.view = view;
 const byId = (id) => st.sessions.find((s) => s.id === id);
 const folder = () => st.dir.split('/').pop() || st.dir;
 const STATES = { busy: 'working', waiting: 'needs you', done: 'finished', error: 'stopped', idle: 'idle' };
@@ -267,7 +270,10 @@ function renderList() {
         className: `row${s.id === st.cur ? ' cur' : ''}${s.archived ? ' old' : ''}`,
         onclick: () => open(s.id),
       },
-      h('span', { className: 'dot ' + s.state }),
+      h('span', {
+        className: 'dot ' + (s.live ? 'done' : s.state),
+        title: s.live ? 'its terminal is running' : '',
+      }),
       h('span', { className: 'name', textContent: s.title, title: s.title }),
       h('button', {
         className: 'more',
@@ -337,9 +343,12 @@ function renderHead() {
       onclick: () => s && rename(s),
     })
   );
-  $('#pill').className = 'pill ' + state;
-  $('#pill-text').textContent = STATES[state];
+  const running = view === 'terminal' && (s?.live || cli?.id === st.cur);
+  $('#pill').className = 'pill ' + (running ? 'done' : state);
+  $('#pill-text').textContent = running ? 'running' : STATES[state];
   $('#compact').hidden = !s;
+  $('#terminal').hidden = view === 'terminal';
+  for (const b of $('#view').children) b.classList.toggle('on', b.dataset.view === view);
   $('#send').textContent = working() ? 'Stop' : 'Send';
   document.title = `${s?.title || 'new session'} · lemux`;
 }
@@ -390,8 +399,18 @@ function renderSession(force) {
 // The words a branch started from, found again in what cc wrote. Markdown has
 // turned them into several elements by now, so the search runs over the text
 // nodes and forgives whatever whitespace the tags put between the words.
+const wordsRe = (excerpt) => new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'));
+// the branches started from this session's words, and the words this session itself came from
+function spots() {
+  const me = byId(st.cur);
+  const from = st.sessions
+    .filter((s) => s.parent === st.cur && s.excerpt && !s.archived)
+    .map((s) => [s, '↗ ']);
+  if (me?.excerpt && byId(me.parent)) from.push([{ ...byId(me.parent), excerpt: me.excerpt }, '↑ ']);
+  return from;
+}
 function findIn(excerpt) {
-  const re = new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'));
+  const re = wordsRe(excerpt);
   for (const body of document.querySelectorAll('#col > .turn .md')) {
     const nodes = [];
     let text = '';
@@ -416,12 +435,7 @@ function findIn(excerpt) {
 function light() {
   for (const old of document.querySelectorAll('#col .sq')) old.remove();
   const marks = new Highlight();
-  const me = byId(st.cur);
-  const spots = st.sessions
-    .filter((s) => s.parent === st.cur && s.excerpt && !s.archived)
-    .map((s) => [s, '↗ ']);
-  if (me?.excerpt && byId(me.parent)) spots.push([{ ...byId(me.parent), excerpt: me.excerpt }, '↑ ']);
-  for (const [to, arrow] of spots) {
+  for (const [to, arrow] of spots()) {
     const r = findIn(to.excerpt);
     if (!r) continue;
     marks.add(r);
@@ -437,6 +451,7 @@ function light() {
     );
   }
   CSS.highlights.set('quest', marks);
+  lightCli();
 }
 
 // Select something cc wrote and the bar offers to branch on it.
@@ -463,7 +478,7 @@ $('#col').addEventListener('mouseup', () =>
 );
 document.addEventListener('mousedown', (e) => bar.contains(e.target) || hideBar());
 // typing in the bar takes the selection away; the words stay lit
-$('#ask-in').onfocus = () => picked && CSS.highlights.set('pick', new Highlight(picked.range));
+$('#ask-in').onfocus = () => picked?.range && CSS.highlights.set('pick', new Highlight(picked.range));
 $('#ask-in').onkeydown = (e) => {
   if (e.key === 'Escape') hideBar();
   if (e.key === 'Enter' && !e.isComposing) $('#ask-go').click();
@@ -473,11 +488,11 @@ $('#ask-go').onclick = async () => {
   const question = $('#ask-in').value.trim();
   const parent = st.cur;
   hideBar();
+  const text = `Re “${excerpt}”: ${question || 'tell me more about this.'}`;
+  const more = { excerpt, name: (question || excerpt).slice(0, 60) };
+  if (view === 'terminal') st.start = { cmd: text, ...more }; // the branch's CLI starts on the question
   await open(crypto.randomUUID(), parent);
-  void say(`Re “${excerpt}”: ${question || 'tell me more about this.'}`, {
-    excerpt,
-    name: (question || excerpt).slice(0, 60),
-  });
+  if (view === 'web') void say(text, more);
 };
 
 // ---------- doing ----------
@@ -497,6 +512,7 @@ async function open(id, fork = '', spot = '') {
     renderHead();
     renderSession(true);
   }
+  if (view === 'terminal') return showCli(id);
   const j = await api('/api/session/' + id);
   if (id !== st.cur) return;
   // a session caught mid-turn keeps streaming under what the transcript already has
@@ -513,7 +529,7 @@ async function open(id, fork = '', spot = '') {
 }
 const fresh = (fork = '') => {
   void open(crypto.randomUUID(), fork);
-  input.focus();
+  if (view === 'web') input.focus();
 };
 
 const act = guard(async (path, body) => {
@@ -641,46 +657,178 @@ async function needsTerminal(text) {
   const known = all.find((c) => c.name === name || c.aliases?.includes(name));
   return !known || known.screen; // one the engine has never heard of is the CLI's too
 }
-let closeTerminal = () => {};
-const terminal = guard(async (ask = '', { id = st.cur, run = '' } = {}) => {
-  if (id === st.cur ? working() : byId(id)?.state === 'busy') return toast('cc is still working');
-  if (st.fork && !byId(id)) return toast('Ask the branch something first');
+// A terminal on the page, wired to one on the server.
+async function connect(el, params, onClose) {
   const [{ Terminal }, { FitAddon }] = await Promise.all([
     import('/vendor/xterm.mjs'),
     import('/vendor/addon-fit.mjs'),
   ]);
-  $('#term-title').textContent = `${run ? 'Compacting' : 'Terminal'} · ${byId(id)?.title || 'new session'}`;
-  $('#term').hidden = false;
   const x = new Terminal({
     fontFamily: 'ui-monospace, Menlo, monospace',
     fontSize: 13,
     cursorBlink: true,
+    scrollback: 5000,
+    allowProposedApi: true, // for the lit highlights
     theme: { background: '#0d1117', foreground: '#e6edf3' },
   });
   const fit = new FitAddon();
   x.loadAddon(fit);
-  x.open($('#term-body'));
+  x.open(el);
   fit.fit();
-  const ws = new WebSocket(
-    `ws://${location.host}/api/term?id=${id}&cols=${x.cols}&rows=${x.rows}&run=${run}&cmd=${encodeURIComponent(ask)}`
-  );
+  const q = new URLSearchParams({ ...params, cols: x.cols, rows: x.rows });
+  const ws = new WebSocket(`ws://${location.host}/api/term?${q}`);
+  const send = (m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
   const refit = () => fit.fit();
   ws.onmessage = (m) => x.write(m.data);
-  x.onData((d) => ws.send(JSON.stringify({ d })));
-  x.onResize((size) => ws.readyState === 1 && ws.send(JSON.stringify({ r: [size.cols, size.rows] })));
+  x.onData((d) => send({ d }));
+  x.onResize((size) => send({ r: [size.cols, size.rows] }));
   addEventListener('resize', refit);
-  // Done, or claude exiting on its own: back to the conversation, read again from the transcript
-  closeTerminal = (copy) => {
-    closeTerminal = () => {};
+  let up = true;
+  const close = (reason) => {
+    if (!up) return;
+    up = false;
     removeEventListener('resize', refit);
+    ws.onclose = null;
     ws.close();
     x.dispose();
-    $('#term').hidden = true;
-    // a tiny copy takes the place of the session it was made from
-    void loadList().then(() => id === st.cur && open(copy || id));
+    onClose?.(reason);
   };
-  ws.onclose = (e) => closeTerminal(e.reason);
+  ws.onclose = (e) => close(e.reason); // the program ended on its own
   x.focus();
+  return { x, type: (d) => send({ d }), close };
+}
+
+// The working area in the terminal view: claude itself on the open session.
+// Leaving a session only lets go of it; its CLI runs on and is come back to.
+let cli = null;
+async function showCli(id) {
+  if (cli?.id === id) return cli.x?.focus();
+  const [old, start] = [cli, st.start || {}];
+  st.start = null;
+  const mine = (cli = { id, marks: [] });
+  old?.close();
+  $('#cli-body').replaceChildren();
+  const gone = () => {
+    void loadList();
+    if (cli !== mine) return;
+    cli = null;
+    $('#cli-body').replaceChildren(
+      h(
+        'p',
+        { className: 'empty' },
+        'claude has exited. ',
+        h('button', { className: 'link', textContent: 'Start it again', onclick: () => showCli(id) })
+      )
+    );
+  };
+  Object.assign(mine, await connect($('#cli-body'), { id, fork: st.fork, ...start }, gone));
+  if (cli !== mine) return mine.close(); // the person moved on while it was starting
+  mine.x.parser.registerOscHandler(52, copied);
+  mine.x.onWriteParsed(() => {
+    clearTimeout(mine.quiet);
+    mine.quiet = setTimeout(lightCli, 600);
+  });
+  setTimeout(loadList, 1500);
+}
+
+// The words branches started from, lit in the terminal too. The CLI redraws
+// its screen as it pleases, so they are looked for again each time it goes quiet.
+function lightCli() {
+  for (const old of document.querySelectorAll('#cli-body > .cli-pill')) old.remove();
+  const screen = $('#cli-body .xterm-screen');
+  if (!cli?.x || !screen) return;
+  for (const d of cli.marks) d.dispose();
+  cli.marks = [];
+  const x = cli.x;
+  const buf = x.buffer.active;
+  const lines = [];
+  let text = '';
+  for (let y = Math.max(0, buf.length - 800); y < buf.length; y++) {
+    lines.push([y, text.length]);
+    text += buf.getLine(y).translateToString(true) + '\n';
+  }
+  const mark = (y, at, width, more) => {
+    const marker = x.registerMarker(y - buf.baseY - buf.cursorY);
+    const d = marker && x.registerDecoration({ marker, x: at, width, ...more });
+    cli.marks.push(...[marker, d].filter(Boolean));
+    return d;
+  };
+  for (const [to, arrow] of spots()) {
+    const m = wordsRe(to.excerpt).exec(text);
+    if (!m) continue;
+    let first = -1;
+    lines.forEach(([y, at], n) => {
+      const stop = (lines[n + 1]?.[1] ?? text.length) - 1;
+      let a = Math.max(m.index, at);
+      const b = Math.min(m.index + m[0].length, stop);
+      while (a < b && text[a] === ' ') a++; // not the indent of a wrapped line
+      if (a >= b) return;
+      mark(y, a - at, b - a, { backgroundColor: '#5a4710', foregroundColor: '#ffd978' });
+      if (first < 0) first = y;
+    });
+    // The way into the branch (or back) sits in the margin beside the line the
+    // words start on, so it never covers what the CLI wrote; it opens out on hover.
+    const row = first - buf.viewportY;
+    if (row < 0 || row >= x.rows) continue;
+    const pill = h(
+      'button',
+      { className: 'sq cli-pill', title: to.title, onclick: () => open(to.id) },
+      arrow.trim(),
+      h('span', { textContent: ' ' + to.title })
+    );
+    pill.style.top = screen.offsetTop + (row * screen.clientHeight) / x.rows + 'px';
+    $('#cli-body').append(pill);
+  }
+}
+// Select something in the terminal and the same bar offers to branch on it.
+// The CLI does its own selecting and copies what was selected, so the copy
+// is the signal (as it was for the tmux lemux); an Option-drag, which selects
+// in the terminal itself, is read directly.
+let mouse = { x: 0, y: 0, at: 0 };
+function offer(text) {
+  if (!text.trim() || !byId(st.cur)) return;
+  picked = {
+    text: text
+      .trim()
+      .replace(/\s*\n\s*/g, ' ')
+      .slice(0, 1000),
+  };
+  bar.hidden = false;
+  const below = mouse.y + 14 + bar.offsetHeight < innerHeight;
+  bar.style.left = Math.max(8, Math.min(mouse.x - 40, innerWidth - bar.offsetWidth - 8)) + 'px';
+  bar.style.top = (below ? mouse.y + 14 : mouse.y - bar.offsetHeight - 14) + 'px';
+}
+$('#cli-body').addEventListener('mouseup', (e) => {
+  mouse = { x: e.clientX, y: e.clientY, at: Date.now() };
+  setTimeout(() => offer(cli?.x?.getSelection() || ''));
+});
+function copied(data) {
+  const text = new TextDecoder().decode(Uint8Array.from(atob(data.split(';').pop()), (c) => c.charCodeAt(0)));
+  // a copy made just now by the mouse, not one replayed on coming back to a session
+  if (Date.now() - mouse.at > 2000) return true;
+  void navigator.clipboard?.writeText(text).catch(() => {}); // the copy itself still happens
+  offer(text);
+  return true;
+}
+
+// The sheet: a terminal over the web view, for a command that is a CLI screen, and for compacting.
+let closeTerminal = () => {};
+const terminal = guard(async (ask = '', { id = st.cur, run = '' } = {}) => {
+  if (id === st.cur ? working() : byId(id)?.state === 'busy') return toast('cc is still working');
+  if (st.fork && !byId(id) && view === 'web') return toast('Ask the branch something first');
+  $('#term-title').textContent = `${run ? 'Compacting' : 'Terminal'} · ${byId(id)?.title || 'new session'}`;
+  $('#term').hidden = false;
+  const t = await connect($('#term-body'), { id, run, cmd: ask }, (copy) => {
+    $('#term').hidden = true;
+    // the web view leaves no CLI running behind it; a tiny copy takes the place of its original
+    const done = run ? Promise.resolve() : api('/api/term/close', { id });
+    void done.then(loadList).then(() => {
+      if (id !== st.cur) return;
+      st.cur = '';
+      return open(copy || id, st.fork);
+    });
+  });
+  closeTerminal = () => t.close();
 });
 
 // Compacting happens in the terminal sheet, the way /tinify-claude looks in the CLI.
@@ -749,7 +897,21 @@ function sessionMenu(s, e) {
   const branches = under(s.id);
   menu(e.currentTarget, [
     ['Rename', () => rename(s)],
-    ['Branch', () => fresh(s.id)],
+    [
+      'Branch',
+      () => {
+        if (view === 'terminal') st.start = { name: `${s.title} · branch`.slice(0, 60) };
+        fresh(s.id);
+      },
+    ],
+    ...(s.live
+      ? [
+          [
+            'Close terminal',
+            () => void act('/api/term/close', { id: s.id }).then(() => setTimeout(loadList, 1200)),
+          ],
+        ]
+      : []),
     ['Compact', (btn) => sure(btn, 'Compact: are you sure?', () => void compact(s.id))],
     [s.archived ? 'Unarchive' : 'Archive', () => void act('/api/archive', { ids: [s.id], on: !s.archived })],
     [
@@ -772,6 +934,7 @@ function sessionMenu(s, e) {
 // Point this session at another one: "@name" goes into the message, in place
 // of an "@…" being typed, and the session is remembered as referred to.
 function refer(s) {
+  if (view === 'terminal') return insert(`the session “${s.title}” (its transcript: ${s.file})`);
   const at = input.selectionStart;
   const before = input.value.slice(0, at).replace(/(^|\s)@[^\s@]*$/, '$1');
   const pad = before && !/\s$/.test(before) ? ' ' : '';
@@ -885,6 +1048,7 @@ $('#arch-older').onclick = (e) => {
 // Files and folders, dropped or picked, go into the message as their path; a
 // session dragged from the list goes in as a reference to it.
 function insert(text) {
+  if (view === 'terminal') return void cli?.type(text + ' '); // typed into the CLI, as a drop on a terminal is
   const at = input.selectionStart ?? input.value.length;
   const before = input.value.slice(0, at);
   const pad = before && !/\s$/.test(before) ? ' ' : '';
@@ -984,6 +1148,20 @@ new EventSource('/api/events').onmessage = (m) => {
   renderLive();
 };
 addEventListener('focus', () => void loadList());
+// nothing tells the page what a CLI is doing, so in the terminal view it looks
+setInterval(() => view === 'terminal' && document.visibilityState === 'visible' && void loadList(), 5000);
+for (const b of $('#view').children)
+  b.onclick = () => {
+    if (b.dataset.view === view) return;
+    view = document.body.dataset.view = b.dataset.view;
+    history.replaceState(null, '', (view === 'web' ? '?view=web' : location.pathname) + location.hash);
+    const [id, fork, old] = [st.cur, st.fork, cli];
+    cli = null;
+    old?.close(); // only the page lets go; the CLI runs on until the web view sends a message
+    $('#cli-body').replaceChildren();
+    st.cur = '';
+    void open(id, fork);
+  };
 
 await loadList();
 const wanted = location.hash.slice(1);

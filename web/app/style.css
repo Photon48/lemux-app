@@ -832,3 +832,58 @@ button.link {
   outline: 2px dashed var(--accent);
   outline-offset: 2px;
 }
+
+/* the terminal view: claude itself is the working area, in a column in the middle */
+#cli {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  justify-content: center;
+  background: #0d1117;
+}
+body[data-view='terminal'] #cli {
+  display: flex;
+}
+body[data-view='terminal'] .scroll,
+body[data-view='terminal'] .compose {
+  display: none;
+}
+#cli-body {
+  position: relative;
+  width: min(100%, 1030px);
+  height: 100%;
+  padding: 10px 14px 10px 32px; /* the left margin holds the branch pills */
+}
+#cli-body > .empty {
+  color: #94a3b3;
+  padding: 20px 0;
+}
+#cli-body > .cli-pill {
+  position: absolute;
+  left: 2px;
+  z-index: 8;
+  margin: 0;
+  padding: 0 7px;
+  max-width: 26px;
+  justify-content: flex-start;
+  font-size: 11px;
+  transition: max-width 0.15s;
+}
+#cli-body > .cli-pill:hover {
+  max-width: 420px;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.seg button {
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.seg button.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}

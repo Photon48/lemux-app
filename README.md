@@ -27,6 +27,12 @@ cd <the clone> && ln -s "$PWD/lemux-app" ~/.local/bin/lemux-app
 cd your-project && lemux-app       # the first run installs the node deps
 ```
 
+The working area is the real `claude` CLI for the session you pick, in a
+terminal in the page, so everything the CLI does works as it does there. Each
+session you open keeps running; the list on the left is how you move between
+them. The **Terminal | Web** switch, or `lemux-app --web`, shows the
+conversations drawn by the page instead.
+
 - Lists every Claude Code session of the folder, under the same names as
   `/resume`. Renaming writes the name into the transcript.
 - New sessions and follow-ups run through the Claude Agent SDK with your

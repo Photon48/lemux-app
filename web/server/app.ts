@@ -12,7 +12,7 @@ import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LEMUX_DIR } from './tree.js';
 import { PROJECTS, munge, turns, textOf, toolSummary, clipInput, resumePointBefore } from './transcript.js';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 import * as pty from 'node-pty';
 import * as S from './sessions.js';
 import { PermissionReplySchema } from './schemas.js';
@@ -121,6 +121,8 @@ function list() {
           mtime: m.mtime,
           state: S.stateOf(id) ?? 'idle',
           archived: st.archived.includes(id),
+          live: clis.has(id), // its CLI is running
+          file: fileOf(id),
           ...(parent && parent !== id ? { parent, excerpt: st.marks[id] } : {}),
         },
       ];
@@ -317,6 +319,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
   if (p === '/api/send') {
     const text = str(b.text).trim();
     if (!id || !text) return json(res, 400, { error: 'nothing to send' });
+    closeCli(id); // sent from the web view: the session leaves its terminal
     if (S.isLive(id)) return json(res, 409, { error: 'this session is still working' });
     // A rewritten message, or a session that was taken back to an earlier
     // point: carry on from just before that message; the rest stays behind in the file.
@@ -369,6 +372,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     });
     return json(res, 200, { ok: true });
   }
+  if (p === '/api/term/close') {
+    closeCli(id);
+    return json(res, 200, { ok: true });
+  }
   if (!id || !fs.existsSync(fileOf(id))) return json(res, 404, { error: 'unknown session' });
   if (p === '/api/interrupt') return json(res, 200, { ok: await S.interrupt(id) });
   if (p === '/api/rewind') {
@@ -401,6 +408,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     }
     if (all.some((x) => S.isLive(x)))
       return json(res, 409, { error: 'one of its branches is still working' });
+    all.forEach(closeCli);
     all.forEach(remove);
     save((s) => {
       s.archived = s.archived.filter((x) => !all.includes(x));
@@ -462,9 +470,11 @@ const server = http.createServer((req, res) => {
 });
 
 // ---------- the terminal ----------
-// Some commands (/plugin, /mcp, the pickers) exist only as terminal screens.
-// For those the page gets the real thing: claude itself in a pty, on the same
-// session, started the way `cc` starts it. Closing the sheet ends it.
+// The working area is claude itself: the real CLI in a pty, started the way
+// `cc` starts it, one per session. It keeps running when the page looks at
+// another session or goes away, and the page comes back to it as it left it.
+type Cli = { term: pty.IPty; tail: string; sockets: Set<WebSocket> };
+const clis = new Map<string, Cli>();
 const wss = new WebSocketServer({ noServer: true });
 const HELPER = path.join(
   HERE,
@@ -472,75 +482,133 @@ const HELPER = path.join(
   `${process.platform}-${process.arch}`,
   'spawn-helper'
 );
+type Size = { name: string; cols: number; rows: number; cwd: string; env: NodeJS.ProcessEnv };
+
+function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
+  const ask = q.get('cmd') || '';
+  const had = clis.get(id);
+  if (had) {
+    if (ask) had.term.write(ask + '\r');
+    return had;
+  }
+  // a branch: the parent's whole conversation under a new id, named for its first question
+  const fork = isId(q.get('fork')) && fs.existsSync(fileOf(q.get('fork')!)) ? q.get('fork')! : '';
+  const how = fs.existsSync(fileOf(id))
+    ? ['--resume', id]
+    : fork
+      ? ['--resume', fork, '--fork-session', '--session-id', id]
+      : ['--session-id', id];
+  if (fork && how.length > 2) {
+    const excerpt = (q.get('excerpt') || '').slice(0, 1000);
+    const name = (q.get('name') || '').replace(/\s+/g, ' ').slice(0, 60);
+    save((s) => {
+      s.parent[id] = fork;
+      if (excerpt) s.marks[id] = excerpt;
+    });
+    let tries = 60; // the name can only be written once claude has made the file
+    const naming = setInterval(() => {
+      if (fs.existsSync(fileOf(id)) && name) rename(id, name);
+      if (fs.existsSync(fileOf(id)) || !--tries) clearInterval(naming);
+    }, 1500);
+  }
+  const term = pty.spawn(
+    S.CLAUDE_BIN,
+    ['--dangerously-skip-permissions', ...how, ...(ask ? [ask] : [])],
+    size
+  );
+  const cli: Cli = { term, tail: '', sockets: new Set() };
+  term.onData((d) => {
+    cli.tail = (cli.tail + d).slice(-300_000);
+    for (const ws of cli.sockets) ws.send(d);
+  });
+  term.onExit(() => {
+    clis.delete(id);
+    for (const ws of cli.sockets) ws.close();
+  });
+  clis.set(id, cli);
+  return cli;
+}
+const closeCli = (id: string) => clis.get(id)?.term.kill();
+for (const sig of ['SIGINT', 'SIGTERM'] as const)
+  process.on(sig, () => {
+    for (const id of clis.keys()) closeCli(id);
+    process.exit(0);
+  });
+
+// Compacting is tinify-claude itself, animation and all, as /tinify-claude
+// shows it in the CLI; it leaves the copy's id in a file.
+function compactIn(ws: WebSocket, id: string, size: Size) {
+  const made = path.join(os.tmpdir(), `lemux-app-${id}.copy`);
+  if (!fs.existsSync(TINIFY))
+    return ws.send('tinify-claude is not installed (github.com/Photon48/tinify-claude)\r\n');
+  closeCli(id);
+  const term = pty.spawn(TINIFY, ['--session', id, '--no-open', '--relaunch', made], size);
+  term.onData((d) => ws.send(d));
+  ws.on('close', () => term.kill());
+  ws.on('message', (raw) => term.write(keys(raw).d ?? ''));
+  term.onExit(() => {
+    let copy = '';
+    try {
+      copy = fs.readFileSync(made, 'utf8').trim();
+      fs.unlinkSync(made);
+    } catch {
+      /* no copy was made */
+    }
+    if (!isId(copy)) return ws.close();
+    replace(id, copy);
+    ws.close(1000, copy);
+  });
+}
+// what the page sends: keys typed, or the size the terminal now has
+function keys(raw: unknown): { d?: string; r?: [number, number] } {
+  try {
+    return JSON.parse(Buffer.isBuffer(raw) ? raw.toString() : '') as { d?: string; r?: [number, number] };
+  } catch {
+    return {};
+  }
+}
+
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url || '/', 'http://localhost');
-  const id = url.searchParams.get('id');
-  const ask = url.searchParams.get('cmd');
-  const compacting = url.searchParams.get('run') === 'compact';
-  const made = path.join(os.tmpdir(), `lemux-app-${id}.copy`);
+  const q = url.searchParams;
+  const id = q.get('id');
   if (!trusted(req) || url.pathname !== '/api/term' || !isId(id) || S.isLive(id)) return socket.destroy();
   wss.handleUpgrade(req, socket, head, (ws) => {
-    save((s) => delete s.cut[id]); // the CLI carries on from the real end of the session
     try {
       fs.chmodSync(HELPER, 0o755); // node-pty ships it without the execute bit
     } catch {
       /* built from source: no prebuilt helper */
     }
+    save((s) => delete s.cut[id]); // the CLI carries on from the real end of the session
     const size = {
       name: 'xterm-256color',
-      cols: Number(url.searchParams.get('cols')) || 100,
-      rows: Number(url.searchParams.get('rows')) || 30,
+      cols: Number(q.get('cols')) || 100,
+      rows: Number(q.get('rows')) || 30,
       cwd: DIR,
       env: process.env,
     };
-    // Compacting is tinify-claude itself in the sheet, animation and all, as
-    // /tinify-claude shows it in the CLI; it leaves the copy's id in a file.
-    if (compacting && !fs.existsSync(TINIFY))
-      return ws.send('tinify-claude is not installed (github.com/Photon48/tinify-claude)\r\n');
-    const term = compacting
-      ? pty.spawn(TINIFY, ['--session', id, '--no-open', '--relaunch', made], size)
-      : pty.spawn(
-          S.CLAUDE_BIN,
-          [
-            '--dangerously-skip-permissions',
-            fs.existsSync(fileOf(id)) ? '--resume' : '--session-id',
-            id,
-            ...(ask ? [ask] : []),
-          ],
-          size
-        );
-    term.onData((d) => ws.send(d));
-    term.onExit(() => {
-      let copy = '';
-      try {
-        copy = fs.readFileSync(made, 'utf8').trim();
-        fs.unlinkSync(made);
-      } catch {
-        /* no copy was made */
-      }
-      if (!compacting || !isId(copy)) return ws.close();
-      replace(id, copy);
-      ws.close(1000, copy);
-    });
-    ws.on('close', () => term.kill());
+    if (q.get('run') === 'compact') return compactIn(ws, id, size);
+    const again = clis.has(id);
+    const cli = cliFor(id, size, q);
+    cli.sockets.add(ws);
+    ws.on('close', () => cli.sockets.delete(ws));
     ws.on('message', (raw) => {
-      try {
-        const m = JSON.parse(Buffer.isBuffer(raw) ? raw.toString() : '') as {
-          d?: string;
-          r?: [number, number];
-        };
-        if (m.d) term.write(m.d);
-        if (m.r) term.resize(m.r[0], m.r[1]);
-      } catch {
-        /* not ours */
-      }
+      const m = keys(raw);
+      if (m.d) cli.term.write(m.d);
+      if (m.r) cli.term.resize(m.r[0], m.r[1]);
     });
+    if (!again) return;
+    // come back to a running one: what it has printed, then a nudge so it redraws at this size
+    ws.send(cli.tail);
+    cli.term.resize(size.cols, size.rows + 1);
+    cli.term.resize(size.cols, size.rows);
   });
 });
 
 // One server per folder: if this folder's is already up, just show it.
 function show(port: number) {
-  const url = `http://localhost:${port}`;
+  // lemux-app --web: the page opens on the web view instead of the terminal
+  const url = `http://localhost:${port}${process.env.LEMUX_APP_VIEW === 'web' ? '/?view=web' : ''}`;
   console.log(`lemux-app · ${DIR} → ${url}`);
   if (process.env.LEMUX_APP_NO_OPEN) return;
   spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore', detached: true })
