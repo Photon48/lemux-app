@@ -23,8 +23,12 @@ const HOME = path.join(PROJECTS, munge(DIR)); // where Claude Code keeps this fo
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, '..', 'app');
 const FILES = path.join(DIR, '.lemux', 'files');
+// tinify-claude: the person's own install if there is one, else the copy that came with lemux-app
+const BUNDLED = path.join(HERE, '..', '..', 'vendor');
+const OWN_TINIFY = path.join(os.homedir(), '.claude', 'skills', 'tinify-claude', 'tinify-claude');
 const TINIFY =
-  process.env.TINIFY_CLAUDE || path.join(os.homedir(), '.claude', 'skills', 'tinify-claude', 'tinify-claude');
+  process.env.TINIFY_CLAUDE ||
+  (fs.existsSync(OWN_TINIFY) ? OWN_TINIFY : path.join(BUNDLED, 'tinify-claude', 'tinify-claude'));
 
 // ---------- branches ----------
 // A branch is a git branch in a folder of its own, where a spec gets built
@@ -767,9 +771,12 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const)
 function compactIn(ws: WebSocket, id: string, size: Size) {
   const made = path.join(os.tmpdir(), `lemux-app-${id}.copy`);
   if (!fs.existsSync(TINIFY))
-    return ws.send('tinify-claude is not installed (github.com/Photon48/tinify-claude)\r\n');
+    return ws.send('tinify-claude is missing: run the lemux-app install line again\r\n');
   closeCli(id);
-  const term = pty.spawn(TINIFY, ['--session', id, '--no-open', '--relaunch', made], size);
+  const term = pty.spawn(TINIFY, ['--session', id, '--no-open', '--relaunch', made], {
+    ...size,
+    env: { ...process.env, PATH: `${process.env.PATH}:${BUNDLED}` }, // jq may be in there
+  });
   term.onData((d) => ws.send(d));
   ws.on('close', () => term.kill());
   ws.on('message', (raw) => term.write(keys(raw).d ?? ''));

@@ -12,3 +12,6 @@ __pycache__/
 
 # web app
 web/node_modules/
+
+# tinify-claude and jq, fetched by install.sh
+vendor/
