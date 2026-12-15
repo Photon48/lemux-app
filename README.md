@@ -3,6 +3,10 @@
 </p>
 
 <p align="center">
+  <img src="assets/open.webp" alt="Six terminals all called claude. Typing lemux-app turns each one into a row of a single list." width="100%">
+</p>
+
+<p align="center">
   Run <code>lemux-app</code> in a project. Its <a href="https://claude.com/claude-code">Claude Code</a> sessions are on the left,<br>
   and the real <code>claude</code> CLI for the one you pick is on the right.
 </p>
@@ -42,19 +46,51 @@ during the install, which takes `python3`, `make` and a C++ compiler.
 
 ## What you can do
 
-- **Switch between sessions.** Each one you open keeps running while you look
-  at another. A pulsing dot means Claude is working.
-- **Start a side quest.** Select words in an answer and ask about them. A new
-  session opens that knows everything the first one did, and the words stay lit
-  with a link to it.
-- **Work across branches.** Each git branch gets its own folder (a git
-  worktree) and its own list of sessions. The switcher at the top moves between
-  branches; **Branches** shows them all as a map.
-- **Compact a long session** down to just the conversation. This uses
-  [tinify-claude](https://github.com/Photon48/tinify-claude), which you install
-  separately.
-- **Point one session at another.** Drag a session, file or folder into the
-  terminal and its path is typed in for you.
+### Ask a side quest
+
+Select words in an answer and ask about them. A new session opens that knows
+everything the first one did, while the first one carries on with its work. The
+words stay lit, with a link to the side quest.
+
+<p align="center">
+  <img src="assets/side-quest.webp" alt="Words selected in an answer, a question typed under them, and a side quest opening under its session in the list." width="100%">
+</p>
+
+### Let one session read another
+
+Drag a session into the terminal. Its name and the path to its transcript are
+typed in for you, so Claude can read what was decided there. Files and folders
+work the same way.
+
+<p align="center">
+  <img src="assets/refer.webp" alt="A session dragged from the list into another one, which reads it and applies the same fix." width="100%">
+</p>
+
+### Give a bigger change its own branch
+
+Each git branch gets its own folder (a git worktree) and its own list of
+sessions, so work there leaves `main` alone. The switcher at the top moves
+between branches; **Branches** shows them all as a map.
+
+<p align="center">
+  <img src="assets/branches.webp" alt="The branch switcher opened, a branch picked, and its session running in a worktree of its own." width="100%">
+</p>
+
+### Compact a long session
+
+**Compact** keeps every message, drops the tool output, and puts the small copy
+in the original's place. It runs
+[tinify-claude](https://github.com/Photon48/tinify-claude), which comes with
+the install.
+
+<p align="center">
+  <img src="assets/compact.webp" alt="/context shows 587k tokens, Compact runs, /context shows 69.5k tokens, and the conversation carries on." width="100%">
+</p>
+
+### And the rest
+
+- **Keep sessions running.** Each one you open keeps going while you look at
+  another. A pulsing dot means Claude is working.
 - **Keep the list tidy.** Rename, archive, or delete to the Trash.
 
 ```sh
