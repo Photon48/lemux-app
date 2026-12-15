@@ -325,11 +325,59 @@ function list() {
 
 // ---------- actions ----------
 // @name: the session is told where the other one's transcript is, not handed a copy of it.
-function reference(id: string): string {
+// A session dragged onto this one is pointed at its snapshot instead, if it has one.
+function reference(id: string, into = ''): string {
   const m = meta(id);
   if (!m) return '';
   const name = m.title.replace(/"/g, "'");
+  const snap = into && snapOf(into, id);
+  if (fs.existsSync(snap))
+    return `<lemux-context session="${name}" scope="ref">\n@${name} is another Claude Code session the person is pointing you at. A tiny copy of it, taken when they brought it in, is the file ${snap} (JSONL, one record per line; the prompts and written replies word for word, tool calls and results left out; what was said is in .message.content). Read it when you need what was said there.\n</lemux-context>`;
   return `<lemux-context session="${name}" scope="ref">\n@${name} is another Claude Code session the person is pointing you at. Its transcript is the file ${fileOf(id)} (JSONL, one record per line; what was said is in .message.content). Read it when you need what was said or done there.\n</lemux-context>`;
+}
+
+// A session dragged onto another is brought in as a snapshot: a tiny copy
+// made by tinify-claude, kept in temp for the session it was dropped on only.
+// The dragged session is not changed and the copy never joins the list (it is
+// made under a stand-in Claude Code folder, so it is not filed beside the
+// original); deleting the session it was dropped on deletes its snapshots.
+const SNAPS = path.join(os.tmpdir(), 'lemux-app-snapshots');
+const snapsOf = (into: string) => path.join(SNAPS, into);
+const snapOf = (into: string, id: string) => path.join(snapsOf(into), `${id}.jsonl`);
+async function snapshot(into: string, id: string): Promise<string> {
+  if (!fs.existsSync(TINIFY))
+    throw new Error('tinify-claude is missing: run the lemux-app install line again');
+  if (!fs.existsSync(fileOf(id))) throw new Error('that session has nothing in it yet');
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'lemux-app-snap-'));
+  try {
+    const home = path.join(stage, 'projects', 'p');
+    fs.mkdirSync(home, { recursive: true });
+    fs.symlinkSync(fileOf(id), path.join(home, `${id}.jsonl`));
+    const made = path.join(stage, 'made');
+    await new Promise<void>((done, fail) =>
+      execFile(
+        TINIFY,
+        ['--session', id, '--no-open', '--no-animation', '--relaunch', made],
+        {
+          timeout: 60000,
+          env: {
+            ...process.env,
+            CLAUDE_CONFIG_DIR: stage,
+            TMPDIR: stage,
+            PATH: `${process.env.PATH}:${BUNDLED}`,
+          },
+        },
+        (e, _out, err) => (e ? fail(new Error(err.trim().split('\n').pop() || e.message)) : done())
+      )
+    );
+    const copy = fs.readFileSync(made, 'utf8').trim();
+    if (!isId(copy)) throw new Error('tinify-claude made no copy');
+    fs.mkdirSync(snapsOf(into), { recursive: true, mode: 0o700 });
+    fs.renameSync(path.join(home, `${copy}.jsonl`), snapOf(into, id));
+    return snapOf(into, id);
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 // The name goes into the transcript, the way /rename writes it.
@@ -361,6 +409,7 @@ function replace(id: string, copy: string) {
     if (s.cut[id]) s.cut[copy] = s.cut[id];
     if (s.archived.includes(id)) s.archived.push(copy);
   });
+  if (fs.existsSync(snapsOf(id))) fs.renameSync(snapsOf(id), snapsOf(copy));
 }
 
 // A file or folder dropped on the page arrives without its path (browsers
@@ -531,7 +580,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     if (cut) save((s) => delete s.cut[id]);
     const fresh = !fs.existsSync(fileOf(id));
     const fork = fresh && isId(b.fork) && fs.existsSync(fileOf(b.fork)) ? b.fork : '';
-    const refs = (Array.isArray(b.refs) ? b.refs : []).filter(isId).map(reference).filter(Boolean);
+    const refs = (Array.isArray(b.refs) ? b.refs : [])
+      .filter(isId)
+      .map((r) => reference(r, id))
+      .filter(Boolean);
     const excerpt = str(b.excerpt).slice(0, 1000);
     if (fork)
       save((s) => {
@@ -551,6 +603,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       .then(() => fork && rename(id, (str(b.name) || text).replace(/\s+/g, ' ').slice(0, 60)))
       .catch((e: unknown) => broadcast({ type: 'error', sid: id, message: String(e) }));
     return json(res, 200, { ok: true });
+  }
+  if (p === '/api/snapshot') {
+    if (!id || !isId(b.of) || b.of === id) return json(res, 400, { error: 'nothing to bring in' });
+    return json(res, 200, { file: await snapshot(id, b.of) });
   }
   if (p === '/api/locate') {
     const items = (Array.isArray(b.items) ? b.items : []).slice(0, 20) as Dropped[];
@@ -641,6 +697,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       return json(res, 409, { error: 'one of its side quests is still working' });
     all.forEach(closeCli);
     all.forEach(remove);
+    for (const x of all) fs.rmSync(snapsOf(x), { recursive: true, force: true });
     save((s) => {
       s.archived = s.archived.filter((x) => !all.includes(x));
       for (const x of all) {

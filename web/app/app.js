@@ -1308,8 +1308,8 @@ function sessionMenu(s, e) {
 
 // Point this session at another one: "@name" goes into the message, in place
 // of an "@…" being typed, and the session is remembered as referred to.
-function refer(s) {
-  if (view === 'terminal') return insert(`the session “${s.title}” (its transcript: ${s.file})`);
+function refer(s, file = s.file) {
+  if (view === 'terminal') return insert(`the session “${s.title}” (its transcript: ${file})`);
   const at = input.selectionStart;
   const before = input.value.slice(0, at).replace(/(^|\s)@[^\s@]*$/, '$1');
   const pad = before && !/\s$/.test(before) ? ' ' : '';
@@ -1487,13 +1487,21 @@ main.addEventListener('drop', (e) => {
   e.preventDefault();
   main.classList.remove('dropping');
   const s = byId(e.dataTransfer.getData('application/x-lemux-session'));
-  if (s) return s.id !== st.cur && refer(s);
+  if (s) return s.id !== st.cur && void bringIn(s);
   // entries must be read now: the drop's data is gone once this handler returns
   void attach(
     [...e.dataTransfer.items]
       .filter((i) => i.kind === 'file')
       .map((i) => ({ entry: i.webkitGetAsEntry?.(), file: i.getAsFile() }))
   );
+});
+
+// A session dropped here comes in as a snapshot of it, kept for this session only.
+const bringIn = guard(async (s) => {
+  const into = st.cur;
+  toast(`Bringing in “${s.title}”…`);
+  const { file } = await api('/api/snapshot', { id: into, of: s.id });
+  if (into === st.cur) refer(s, file);
 });
 
 // ---------- live ----------
