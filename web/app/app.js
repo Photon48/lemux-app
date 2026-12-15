@@ -1049,21 +1049,32 @@ async function connect(el, params, onClose) {
   });
   const fit = new FitAddon();
   x.loadAddon(fit);
-  x.open(el);
+  // in a box of its own: the fit measures the terminal's parent and takes no
+  // account of that parent's padding, so a padded parent would clip the edges
+  const box = h('div', { className: 'term-fit' });
+  el.append(box);
+  x.open(box);
   fit.fit();
   const q = new URLSearchParams({ ...params, cols: x.cols, rows: x.rows });
   const ws = new WebSocket(`ws://${location.host}/api/term?${q}`);
   const send = (m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
-  const refit = () => fit.fit();
+  // follows its box, however that changes size (the window, the list, the sheet)
+  let frame = 0;
+  const sized = new ResizeObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => up && fit.fit());
+  });
+  sized.observe(box);
+  ws.onopen = () => send({ r: [x.cols, x.rows] }); // it may have changed while connecting
   ws.onmessage = (m) => x.write(m.data);
   x.onData((d) => send({ d }));
   x.onResize((size) => send({ r: [size.cols, size.rows] }));
-  addEventListener('resize', refit);
   let up = true;
   const close = (reason) => {
     if (!up) return;
     up = false;
-    removeEventListener('resize', refit);
+    sized.disconnect();
+    cancelAnimationFrame(frame);
     ws.onclose = null;
     ws.close();
     x.dispose();
