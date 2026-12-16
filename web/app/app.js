@@ -41,6 +41,7 @@ const st = {
   stream: '',
   asking: [],
   refs: [],
+  arts: [], // the open session's artifacts
   branches: [],
   branch: localStorage.getItem('lemux-app:branch') || '', // the one the list is showing
 };
@@ -407,14 +408,126 @@ function detail(b) {
   return out;
 }
 
+// ---------- artifacts ----------
+// Every kind of claude.ai artifact has its own mark; hovering it says which kind
+// it is and what cc did with it.
+const KINDS = {
+  page: [
+    'Page',
+    'A web page',
+    '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6h12M4 4.5h.01M5.5 4.5h.01"/>',
+  ],
+  slides: [
+    'Slides',
+    'A deck to present',
+    '<rect x="2" y="2.5" width="12" height="8" rx="1"/><path d="M8 10.5v3M5.5 13.5h5"/>',
+  ],
+  design: [
+    'Design',
+    'Screens and mock-ups on a canvas',
+    '<rect x="2" y="2" width="7" height="9" rx="1"/><rect x="10.5" y="5" width="3.5" height="9" rx="1"/><path d="M4 13.5h4"/>',
+  ],
+  'design-system': [
+    'Design system',
+    'Colours, type and components',
+    '<circle cx="5" cy="5" r="2.5"/><circle cx="11" cy="5" r="2.5"/><rect x="2.5" y="9.5" width="11" height="4" rx="1"/>',
+  ],
+  data: [
+    'Data',
+    'Charts, numbers and tables',
+    '<path d="M2 13.5h12"/><rect x="3" y="8" width="2.5" height="5.5"/><rect x="6.75" y="4" width="2.5" height="9.5"/><rect x="10.5" y="6.5" width="2.5" height="7"/>',
+  ],
+  docs: [
+    'Doc',
+    'A document to read and edit together',
+    '<path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/><path d="M9.5 1.5v3h3M6 8h4.5M6 10.5h4.5"/>',
+  ],
+  sheets: [
+    'Sheet',
+    'A spreadsheet',
+    '<rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M2 6.25h12M2 9.75h12M6 2.5v11M10 2.5v11"/>',
+  ],
+  whiteboard: [
+    'Whiteboard',
+    'Ideas on a board people move around together',
+    '<rect x="1.5" y="2.5" width="13" height="10" rx="1"/><rect x="3.5" y="4.5" width="3.5" height="3.5"/><path d="M9 9.5c1-1.5 2-1.5 3.5-.5M6 14l1-1.5M10 14l-1-1.5"/>',
+  ],
+  widget: [
+    'Widget',
+    'A home screen widget',
+    '<rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/>',
+  ],
+  science: [
+    'Science file',
+    'A figure or paper from Claude Science',
+    '<path d="M6 1.5h4M6.75 1.5v4.5L2.75 13a1 1 0 0 0 .9 1.5h8.7a1 1 0 0 0 .9-1.5L9.25 6V1.5M4.5 10h7"/>',
+  ],
+  artifact: [
+    'Artifact',
+    'A claude.ai artifact; what kind is not known here',
+    '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6.5 9.5l3-3M7 6.5h2.5V9"/>',
+  ],
+};
+const DID = {
+  made: 'cc made it here',
+  edited: 'cc changed it here',
+  opened: 'cc looked at it here',
+  linked: 'linked in the conversation',
+};
+const kindOf = (a) => KINDS[a.kind] || KINDS.artifact;
+const tip = h('div', { className: 'tip', role: 'tooltip', hidden: true });
+document.body.append(tip);
+function showTip(el, a) {
+  const [name, about] = kindOf(a);
+  tip.replaceChildren(
+    h('b', { textContent: name }),
+    h('span', { textContent: about }),
+    DID[a.did] && h('i', { textContent: DID[a.did] })
+  );
+  tip.hidden = false;
+  // beside the row, so its name stays readable
+  const r = el.getBoundingClientRect();
+  const row = (el.closest('li') || el.parentElement).getBoundingClientRect();
+  const y = Math.min(r.top - 6, innerHeight - tip.offsetHeight - 8);
+  const x = Math.min(row.right + 8, innerWidth - tip.offsetWidth - 8);
+  Object.assign(tip.style, { left: `${x}px`, top: `${Math.max(8, y)}px` });
+}
+const artIcon = (a) => {
+  const [name] = kindOf(a);
+  const el = h('span', {
+    className: `ic k-${KINDS[a.kind] ? a.kind : 'artifact'}`,
+    ariaLabel: name,
+    innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true">${kindOf(a)[2]}</svg>`,
+  });
+  el.onpointerenter = () => showTip(el, a);
+  el.onpointerleave = () => (tip.hidden = true);
+  return el;
+};
 const artLink = (a, card) =>
   h(
-    'a',
-    { className: card ? 'artcard' : '', href: a.url, target: '_blank', rel: 'noopener' },
-    h('span', { className: 'ic', textContent: 'A' }),
-    h('span', { className: 't', textContent: a.title || 'artifact' }),
+    a.url ? 'a' : 'span',
+    { className: card ? 'artcard' : '', href: a.url || '', target: '_blank', rel: 'noopener' },
+    artIcon(card ? { ...a, ...st.arts.find((x) => x.slug && x.slug === a.slug) } : a),
+    h('span', { className: 't', textContent: a.title || 'untitled artifact' }),
     card && h('span', { className: 'go', textContent: 'open ↗' })
   );
+// the open session's artifacts, its side quests' parents' included
+let artsSaid = '';
+function renderArts() {
+  const said = JSON.stringify(st.arts);
+  if (said === artsSaid) return; // nothing new: no blink
+  artsSaid = said;
+  tip.hidden = true;
+  $('#arts-sec').hidden = !st.arts.length;
+  $('#arts').replaceChildren(...st.arts.map((a) => h('li', {}, artLink(a))));
+}
+async function loadArts(id = st.cur) {
+  if (!id) return;
+  const j = await api('/api/artifacts/' + id).catch(() => null);
+  if (!j || id !== st.cur) return;
+  st.arts = j.artifacts;
+  renderArts();
+}
 
 const reEsc = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -725,11 +838,6 @@ function renderLive() {
 }
 
 function renderSession(force) {
-  const arts = new Map();
-  for (const t of st.turns)
-    for (const b of t.blocks) if (b.artifact?.url) arts.set(b.artifact.slug || b.artifact.url, b.artifact);
-  $('#arts-sec').hidden = !arts.size;
-  $('#arts').replaceChildren(...[...arts.values()].map((a) => h('li', {}, artLink(a))));
   const parent = byId(st.fork);
   const hello =
     !st.turns.length &&
@@ -874,6 +982,7 @@ async function loadList() {
   renderHead();
   renderMap();
   light();
+  void loadArts(); // cc may have made or opened one since
 }
 
 async function open(id, fork = '', spot = '') {
@@ -882,12 +991,24 @@ async function open(id, fork = '', spot = '') {
   st.on = byId(id)?.branch;
   if (st.on !== undefined && st.on !== st.branch) go(st.on);
   if (moved) {
-    Object.assign(st, { cur: id, fork, turns: [], live: null, stream: '', asking: [], refs: [], behind: 0 });
+    Object.assign(st, {
+      cur: id,
+      fork,
+      turns: [],
+      live: null,
+      stream: '',
+      asking: [],
+      refs: [],
+      behind: 0,
+      arts: [],
+    });
     history.replaceState(null, '', '#' + id);
     renderList();
     renderHead();
     renderSession(true);
+    renderArts();
   }
+  void loadArts(id);
   if (view === 'terminal') return showCli(id);
   const j = await api('/api/session/' + id);
   if (id !== st.cur) return;

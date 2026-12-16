@@ -17,6 +17,7 @@ import * as pty from 'node-pty';
 import * as S from './sessions.js';
 import { PermissionReplySchema } from './schemas.js';
 import { insideDir } from './paths.js';
+import { artifactsOf } from './artifacts.js';
 
 const DIR = fs.realpathSync(process.env.LEMUX_APP_DIR || process.cwd());
 const HOME = path.join(PROJECTS, munge(DIR)); // where Claude Code keeps this folder's transcripts
@@ -323,6 +324,26 @@ function list() {
   return rows.sort((a, b) => b.mtime - a.mtime);
 }
 
+// The artifacts a session made, changed, opened or linked to, and those of the
+// sessions it is a side quest of: it started out knowing what they knew.
+function artifacts(id: string) {
+  const parents = load().parent;
+  const mine: string[] = [];
+  for (let at: string | undefined = id; at && !mine.includes(fileOf(at)); at = parents[at])
+    mine.push(fileOf(at));
+  const folder = branchesNow.flatMap((b) => {
+    try {
+      return fs
+        .readdirSync(b.home)
+        .filter((n) => n.endsWith('.jsonl'))
+        .map((n) => path.join(b.home, n));
+    } catch {
+      return [];
+    }
+  });
+  return artifactsOf(mine, folder);
+}
+
 // ---------- actions ----------
 // @name: the session is told where the other one's transcript is, not handed a copy of it.
 // A session dragged onto this one is pointed at its snapshot instead, if it has one.
@@ -548,6 +569,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       return;
     }
     const id = p.split('/')[3];
+    if (p.startsWith('/api/artifacts/') && isId(id)) return json(res, 200, { artifacts: artifacts(id) });
     if (p.startsWith('/api/session/') && isId(id)) {
       S.acknowledge(id);
       // gone back to an earlier point: what came after it is kept out of sight
