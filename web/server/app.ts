@@ -11,7 +11,16 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LEMUX_DIR } from './tree.js';
-import { PROJECTS, munge, turns, textOf, toolSummary, clipInput, resumePointBefore } from './transcript.js';
+import {
+  PROJECTS,
+  munge,
+  turns,
+  textOf,
+  toolSummary,
+  clipInput,
+  resumePointBefore,
+  ending,
+} from './transcript.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 import * as pty from 'node-pty';
 import * as S from './sessions.js';
@@ -171,36 +180,6 @@ type Meta = {
   cwd: string; // the folder it last worked in
 };
 const metas = new Map<string, Meta>();
-
-// Where things stand at the end of a transcript: when the conversation last
-// moved, and whether it stopped mid-turn. Bookkeeping records do not count.
-function ending(text: string): { at: number; open: boolean } {
-  const lines = text.split('\n');
-  for (let i = lines.length - 1; i >= 0 && i > lines.length - 400; i--) {
-    const l = lines[i];
-    if (!/^\{"(parentUuid|type)"/.test(l) || !/"type":"(user|assistant|system)"/.test(l)) continue;
-    try {
-      const r = JSON.parse(l) as {
-        type?: string;
-        subtype?: string;
-        isSidechain?: boolean;
-        timestamp?: string;
-        message?: { stop_reason?: string | null; content?: unknown };
-      };
-      if (r.isSidechain || (r.type === 'system' && r.subtype !== 'local_command')) continue;
-      if (/"queueTranscriptOnly":true|"origin":\{"kind":"task-notification"/.test(l)) continue; // a note, not a turn
-      const said = JSON.stringify(r.message?.content ?? '').slice(0, 200);
-      const open =
-        r.type === 'assistant'
-          ? r.message?.stop_reason !== 'end_turn'
-          : r.type === 'user' && !/Request interrupted by user|<command-name>|<local-command-/.test(said);
-      return { at: Date.parse(r.timestamp || '') || 0, open };
-    } catch {
-      /* half-written line */
-    }
-  }
-  return { at: 0, open: false };
-}
 
 // A session's name: the one the person gave it, else the one Claude Code gave
 // it, else the opening of its first prompt. Null when nothing was ever said.

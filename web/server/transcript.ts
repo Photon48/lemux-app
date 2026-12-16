@@ -576,3 +576,50 @@ export function unlistedSessions(
   }
   return out.sort((a, b) => b.mtime - a.mtime).slice(0, 20);
 }
+
+// When something was last said in a transcript, and whether cc still owes an
+// answer to it. Read from the end; what decides is the last record that is part
+// of the conversation.
+//
+// Two things the CLI writes by itself must not pass for work. A hidden note
+// (isMeta) says nothing on its own: /context files its report as one when
+// nobody asked cc anything, while a skill's text or a picture's size comes as
+// one in the middle of a turn. So the record before it decides. And an answer
+// cut off at a stop_sequence is over: it is the "No response requested." the
+// CLI fills in, without cc, when a session is opened again after a command.
+const UNFINISHED = new Set<string | null | undefined>([null, undefined, 'tool_use', 'pause_turn']);
+export function ending(text: string): { at: number; open: boolean } {
+  const lines = text.split('\n');
+  let noted = false; // a hidden note came after the record being looked at
+  for (let i = lines.length - 1; i >= 0 && i > lines.length - 400; i--) {
+    const l = lines[i];
+    if (!/^\{"(parentUuid|type)"/.test(l) || !/"type":"(user|assistant|system)"/.test(l)) continue;
+    try {
+      const r = JSON.parse(l) as {
+        type?: string;
+        subtype?: string;
+        isSidechain?: boolean;
+        isMeta?: boolean;
+        timestamp?: string;
+        message?: { stop_reason?: string | null; content?: unknown };
+      };
+      if (r.isSidechain || (r.type === 'system' && r.subtype !== 'local_command')) continue;
+      if (/"queueTranscriptOnly":true|"origin":\{"kind":"task-notification"/.test(l)) continue; // a note, not a turn
+      if (r.isMeta) {
+        noted = true;
+        continue;
+      }
+      const said = JSON.stringify(r.message?.content ?? '').slice(0, 200);
+      const open =
+        r.type === 'assistant'
+          ? UNFINISHED.has(r.message?.stop_reason)
+          : r.type === 'user' &&
+            // a command that came with a note is a skill: cc was handed its text to act on
+            (/<command-name>/.test(said) ? noted : !/Request interrupted by user|<local-command-/.test(said));
+      return { at: Date.parse(r.timestamp || '') || 0, open };
+    } catch {
+      /* half-written line */
+    }
+  }
+  return { at: 0, open: false };
+}
