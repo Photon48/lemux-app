@@ -325,12 +325,18 @@ function list() {
 }
 
 // The artifacts a session made, changed, opened or linked to, and those of the
-// sessions it is a side quest of: it started out knowing what they knew.
+// sessions it is a side quest of (it started out knowing what they knew) or a
+// tiny copy of (compacting drops the tool calls that showed them).
 function artifacts(id: string) {
-  const parents = load().parent;
+  const { parent, replaced } = load();
+  const original = Object.fromEntries(Object.entries(replaced).map(([o, copy]) => [copy, o]));
   const mine: string[] = [];
-  for (let at: string | undefined = id; at && !mine.includes(fileOf(at)); at = parents[at])
+  for (const todo = [id]; todo.length;) {
+    const at = todo.pop()!;
+    if (mine.includes(fileOf(at))) continue;
     mine.push(fileOf(at));
+    todo.push(...[parent[at], original[at]].filter((x): x is string => !!x));
+  }
   const folder = branchesNow.flatMap((b) => {
     try {
       return fs
