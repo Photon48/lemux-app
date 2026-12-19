@@ -224,7 +224,8 @@ function showMap(on) {
 }
 function renderMap() {
   if (!document.body.dataset.map) return;
-  const into = (s) => void open(s.id).then(() => flash(s.id));
+  // a card is picked on its branch's lane: the list goes to that branch with it
+  const into = (s) => (go(s.branch), void open(s.id).then(() => flash(s.id)));
   const card = (s, kind = '') => {
     const el = h(
       'div',
@@ -687,7 +688,6 @@ function renderList() {
   const live = st.sessions.filter((s) => !s.archived && here(s));
   const old = st.sessions.filter((s) => s.archived && here(s));
   const shown = new Set(live.map((s) => s.id));
-  const row = (s) => {
   // any row of a session, on this branch or gone to another, can be dragged onto the conversation
   const carry = (el, s) => {
     el.dataset.id = s.id;
@@ -695,6 +695,7 @@ function renderList() {
     el.ondragstart = (e) => e.dataTransfer.setData('application/x-lemux-session', s.id);
     return el;
   };
+  const row = (s) => {
     const el = h(
       'div',
       {
@@ -716,18 +717,33 @@ function renderList() {
     );
     return carry(el, s);
   };
-  // a session that moved to another branch: a faint row here that leads to it there
+  // a session that moved to another branch: a faint row here that opens it, the list staying
+  // on this branch; going to the branch it is on is its pill, and asked for
   const moved = (s) => {
     const el = h(
       'div',
       {
-        className: 'row fwd',
+        className: `row fwd${s.id === st.cur ? ' cur' : ''}`,
         title: `moved to the branch ${s.branch}`,
-        onclick: () => void open(s.id).then(() => flash(s.id)),
+        onclick: () => open(s.id),
       },
       h('span', { className: 'arr', textContent: '→' }),
       h('span', { className: 'name', textContent: s.title }),
-      h('span', { className: 'bgo' }, '→ ', icon(), ' ' + s.branch)
+      h(
+        'span',
+        {
+          className: 'bgo',
+          title: `go to the branch ${s.branch}`,
+          onclick: (e) => {
+            e.stopPropagation();
+            go(s.branch);
+            flash(s.id);
+          },
+        },
+        '→ ',
+        icon(),
+        ' ' + s.branch
+      )
     );
     return carry(el, s);
   };
@@ -976,9 +992,9 @@ async function loadList() {
   );
   for (const s of j.sessions) if (!kept.some((b) => b.name === s.branch)) s.branch = j.branches[0].name;
   Object.assign(st, j, { branches: kept });
-  // the list follows the open session when cc moves it to another branch
+  // the list follows the open session when cc moves it to another branch, if it was showing its branch
   const me = byId(st.cur);
-  if (me && st.on !== undefined && me.branch !== st.on) st.branch = me.branch;
+  if (me && st.on !== undefined && me.branch !== st.on && st.branch === st.on) st.branch = me.branch;
   st.on = me?.branch ?? st.on;
   if (!kept.some((b) => b.name === st.branch)) st.branch = def().name;
   renderList();
@@ -991,8 +1007,11 @@ async function loadList() {
 async function open(id, fork = '', spot = '') {
   const moved = id !== st.cur;
   showMap(false);
-  st.on = byId(id)?.branch;
-  if (st.on !== undefined && st.on !== st.branch) go(st.on);
+  // Seeing a session is not going to its branch: the list moves only when it has no row for it,
+  // neither its own nor the one it left behind here.
+  const s = byId(id);
+  st.on = s?.branch;
+  if (s && s.branch !== st.branch && (s.archived || s.from !== st.branch)) go(s.branch);
   if (moved) {
     Object.assign(st, {
       cur: id,

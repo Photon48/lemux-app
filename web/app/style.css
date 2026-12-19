@@ -1131,6 +1131,9 @@ body[data-view='terminal'] .compose {
   border-radius: 999px;
   padding: 0 7px;
 }
+.bgo:hover {
+  text-decoration: underline;
+}
 .bfrom {
   display: block;
   width: 100%;
