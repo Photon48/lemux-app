@@ -779,6 +779,44 @@ const HELPER = path.join(
 );
 type Size = { name: string; cols: number; rows: number; cwd: string; env: NodeJS.ProcessEnv };
 
+// Highlighting something must not touch the person's clipboard, but the CLI
+// copies every highlight, and has no setting for one session only. So it gets
+// clipboard programs of our own, first on its PATH, that drop what claude hands
+// them while the mouse was the last thing used (its "held" file is there). Any
+// other copy goes through to the real one: /copy, or a command cc runs.
+const CLIP = path.join(LEMUX_DIR, 'clip');
+const heldFile = (pid: number) => path.join(CLIP, `held-${pid}`);
+const letGo = (pid: number) => fs.rmSync(heldFile(pid), { force: true });
+function clipPrograms() {
+  fs.mkdirSync(CLIP, { recursive: true });
+  const quoted = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+  for (const name of ['pbcopy', 'wl-copy', 'xclip', 'xsel']) {
+    const real = (process.env.PATH ?? '')
+      .split(path.delimiter)
+      .filter((dir) => dir !== CLIP) // started from a CLI that has ours already
+      .map((dir) => path.join(dir, name))
+      .find((f) => fs.existsSync(f));
+    if (!real) continue;
+    const script = `#!/bin/sh\n[ -e ${quoted(CLIP)}/held-$PPID ] && exec cat >/dev/null\nexec ${quoted(real)} "$@"\n`;
+    fs.writeFileSync(path.join(CLIP, name), script, { mode: 0o755 });
+  }
+}
+// a mouse button going down holds copies back; a key lets them through again.
+// The mouse moving, focus and the terminal's own replies say nothing either way.
+function hold(pid: number, typed: string) {
+  const code = typed.startsWith('\x1b[') ? typed.slice(2) : '';
+  if (/^<\d;/.test(code)) fs.writeFileSync(heldFile(pid), '');
+  else if (!/^[<IO?>]/.test(code)) letGo(pid);
+}
+// The CLI's terminal is the page, not the tmux pane the server may have been
+// started from: told of that pane, claude copies through it and writes to it.
+function cliEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env, PATH: CLIP + path.delimiter + (process.env.PATH ?? '') };
+  for (const k of ['TMUX', 'TMUX_PANE', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION'])
+    Reflect.deleteProperty(env, k);
+  return env;
+}
+
 function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
   const ask = q.get('cmd') || '';
   const had = clis.get(id);
@@ -818,12 +856,18 @@ function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
   });
   term.onExit(() => {
     clis.delete(id);
+    letGo(term.pid);
     for (const ws of cli.sockets) ws.close();
   });
   clis.set(id, cli);
   return cli;
 }
-const closeCli = (id: string) => clis.get(id)?.term.kill();
+const closeCli = (id: string) => {
+  const term = clis.get(id)?.term;
+  if (!term) return;
+  letGo(term.pid);
+  term.kill();
+};
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.on(sig, () => {
     for (const id of clis.keys()) closeCli(id);
@@ -883,7 +927,7 @@ server.on('upgrade', (req, socket, head) => {
       cols: Number(q.get('cols')) || 100,
       rows: Number(q.get('rows')) || 30,
       cwd: cwdFor(id, q.get('fork'), q.get('branch')),
-      env: process.env,
+      env: cliEnv(),
     };
     if (q.get('run') === 'compact') return compactIn(ws, id, size);
     const again = clis.has(id);
@@ -896,7 +940,10 @@ server.on('upgrade', (req, socket, head) => {
     });
     ws.on('message', (raw) => {
       const m = keys(raw);
-      if (m.d) cli.term.write(m.d);
+      if (m.d) {
+        hold(cli.term.pid, m.d);
+        cli.term.write(m.d);
+      }
       if (m.r) cli.term.resize(m.r[0], m.r[1]);
     });
     if (!again) return;
@@ -935,4 +982,5 @@ function listen(port: number) {
   });
   server.once('listening', up).listen(port, '127.0.0.1');
 }
+clipPrograms();
 listen(Number(process.env.PORT || 4400));

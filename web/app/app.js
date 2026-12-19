@@ -1154,8 +1154,29 @@ async function needsTerminal(text) {
   const known = all.find((c) => c.name === name || c.aliases?.includes(name));
   return !known || known.screen; // one the engine has never heard of is the CLI's too
 }
+const MAC = /Mac/.test(navigator.platform);
+const COPY_KEY = MAC ? '⌘C' : 'ctrl+c';
+const onScreen = (x) =>
+  Array.from({ length: x.rows }, (_, n) =>
+    x.buffer.active.getLine(x.buffer.active.viewportY + n).translateToString(true)
+  );
+// The row the CLI's input box starts on. It is drawn between two rules from the
+// left edge, the upper one sometimes with words in it; what cc writes is always
+// indented. A dialog in its place has one rule at most: no input box then.
+function inputTop(x) {
+  const rules = onScreen(x).flatMap((line, n) => (line.startsWith('───') ? [n] : []));
+  return rules.at(-2) ?? Infinity;
+}
+// where the CLI says it copied a highlight: at the right, on the line above its input box
+function saidCopied(x) {
+  const row = inputTop(x) - 1;
+  const line = onScreen(x)[row] ?? '';
+  const m = /copied [\d,.]+ chars? to clipboard(?=\s*$)/.exec(line);
+  return m && { row, col: m.index, width: m[0].length };
+}
 // A terminal on the page, wired to one on the server.
-async function connect(el, params, onClose) {
+// onPick is given what was highlighted in it, and where.
+async function connect(el, params, onClose, onPick) {
   const [{ Terminal }, { FitAddon }] = await Promise.all([
     import('/vendor/xterm.mjs'),
     import('/vendor/addon-fit.mjs'),
@@ -1189,6 +1210,63 @@ async function connect(el, params, onClose) {
   ws.onopen = () => send({ r: [x.cols, x.rows] }); // it may have changed while connecting
   ws.onmessage = (m) => x.write(m.data);
   x.onData((d) => send({ d }));
+  // The CLI does its own highlighting, and sends what was highlighted as a copy
+  // (OSC 52), which is how the page knows of it. Nothing is put on the
+  // clipboard: that takes Cmd+C, as anywhere else on a page.
+  let lit = '';
+  let mouse = { at: 0 };
+  const pickup = (text) => {
+    lit = text;
+    onPick?.(text, mouse);
+  };
+  box.addEventListener(
+    'mousedown',
+    (e) => {
+      lit = '';
+      const screen = box.querySelector('.xterm-screen').getBoundingClientRect();
+      const row = Math.floor(((e.clientY - screen.top) / screen.height) * x.rows);
+      mouse = { at: Infinity, input: row >= inputTop(x) };
+      const up = (e) => {
+        mouse = { ...mouse, x: e.clientX, y: e.clientY, at: Date.now() };
+        // an Option-drag highlights in the terminal itself
+        setTimeout(() => x.hasSelection() && pickup(x.getSelection()));
+      };
+      addEventListener('mouseup', up, { once: true, capture: true });
+    },
+    true
+  );
+  x.parser.registerOscHandler(52, (data) => {
+    // made just now by the mouse, not one replayed on coming back to a session
+    if (Date.now() - mouse.at < 2000)
+      pickup(new TextDecoder().decode(Uint8Array.from(atob(data.split(';').pop()), (c) => c.charCodeAt(0))));
+    return true;
+  });
+  x.attachCustomKeyEventHandler((e) => {
+    if (e.type !== 'keydown' || !lit || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return true;
+    const copy = e.key.toLowerCase() === 'c' && (MAC ? e.metaKey : e.ctrlKey);
+    if (copy) void navigator.clipboard.writeText(lit).catch(() => toast('Could not copy'));
+    // typing takes the highlight away, and a second ctrl+c is cc's again
+    if (!MAC || !e.metaKey) lit = '';
+    if (copy) e.preventDefault();
+    return !copy;
+  });
+  // the CLI says it copied the highlight, which is not so here: say what does
+  const hint = h('span', { className: 'cli-hint', textContent: COPY_KEY + ' to copy', hidden: true });
+  box.append(hint);
+  x.onWriteParsed(() => {
+    const at = mouse.at && saidCopied(x);
+    hint.hidden = !at;
+    if (!at) return;
+    const screen = box.querySelector('.xterm-screen');
+    const [w, ht] = [screen.clientWidth / x.cols, screen.clientHeight / x.rows];
+    Object.assign(hint.style, {
+      left: screen.offsetLeft + at.col * w + 'px',
+      top: screen.offsetTop + at.row * ht + 'px',
+      width: at.width * w + 'px',
+      height: ht + 'px',
+      lineHeight: ht + 'px',
+    });
+  });
   x.onResize((size) => send({ r: [size.cols, size.rows] }));
   let up = true;
   const close = (reason) => {
@@ -1231,10 +1309,9 @@ async function showCli(id) {
   };
   Object.assign(
     mine,
-    await connect($('#cli-body'), { id, fork: st.fork, branch: st.branch, ...start }, gone)
+    await connect($('#cli-body'), { id, fork: st.fork, branch: st.branch, ...start }, gone, offer)
   );
   if (cli !== mine) return mine.close(); // the person moved on while it was starting
-  mine.x.parser.registerOscHandler(52, copied);
   mine.x.onWriteParsed(() => {
     clearTimeout(mine.quiet);
     mine.quiet = setTimeout(lightCli, 600);
@@ -1291,35 +1368,17 @@ function lightCli() {
     $('#cli-body').append(pill);
   }
 }
-// Select something in the terminal and the same bar offers a side quest on it.
-// The CLI does its own selecting and copies what was selected, so the copy
-// is the signal (as it was for the tmux lemux); an Option-drag, which selects
-// in the terminal itself, is read directly.
-let mouse = { x: 0, y: 0, at: 0 };
-function offer(text) {
-  if (!text.trim() || !byId(st.cur)) return;
-  picked = {
-    text: text
-      .trim()
-      .replace(/\s*\n\s*/g, ' ')
-      .slice(0, 1000),
-  };
+// Highlight something in the terminal and the same bar offers a side quest on
+// it, unless it is what the person is typing themselves.
+function offer(words, mouse) {
+  // a drag that ran on past the end of the conversation took the input box along
+  const text = words.split(/^───/m)[0].trim();
+  if (mouse.input || !text || !byId(st.cur)) return;
+  picked = { text: text.replace(/\s*\n\s*/g, ' ').slice(0, 1000) };
   bar.hidden = false;
   const below = mouse.y + 14 + bar.offsetHeight < innerHeight;
   bar.style.left = Math.max(8, Math.min(mouse.x - 40, innerWidth - bar.offsetWidth - 8)) + 'px';
   bar.style.top = (below ? mouse.y + 14 : mouse.y - bar.offsetHeight - 14) + 'px';
-}
-$('#cli-body').addEventListener('mouseup', (e) => {
-  mouse = { x: e.clientX, y: e.clientY, at: Date.now() };
-  setTimeout(() => offer(cli?.x?.getSelection() || ''));
-});
-function copied(data) {
-  const text = new TextDecoder().decode(Uint8Array.from(atob(data.split(';').pop()), (c) => c.charCodeAt(0)));
-  // a copy made just now by the mouse, not one replayed on coming back to a session
-  if (Date.now() - mouse.at > 2000) return true;
-  void navigator.clipboard?.writeText(text).catch(() => {}); // the copy itself still happens
-  offer(text);
-  return true;
 }
 
 // The sheet: a terminal over the web view, for a command that is a CLI screen, and for compacting.
