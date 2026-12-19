@@ -688,6 +688,13 @@ function renderList() {
   const old = st.sessions.filter((s) => s.archived && here(s));
   const shown = new Set(live.map((s) => s.id));
   const row = (s) => {
+  // any row of a session, on this branch or gone to another, can be dragged onto the conversation
+  const carry = (el, s) => {
+    el.dataset.id = s.id;
+    el.draggable = true;
+    el.ondragstart = (e) => e.dataTransfer.setData('application/x-lemux-session', s.id);
+    return el;
+  };
     const el = h(
       'div',
       {
@@ -707,10 +714,7 @@ function renderList() {
         onclick: (e) => sessionMenu(s, e),
       })
     );
-    el.dataset.id = s.id;
-    el.draggable = true; // onto the conversation, to refer to it
-    el.ondragstart = (e) => e.dataTransfer.setData('application/x-lemux-session', s.id);
-    return el;
+    return carry(el, s);
   };
   // a session that moved to another branch: a faint row here that leads to it there
   const moved = (s) => {
@@ -725,8 +729,7 @@ function renderList() {
       h('span', { className: 'name', textContent: s.title }),
       h('span', { className: 'bgo' }, '→ ', icon(), ' ' + s.branch)
     );
-    el.dataset.id = s.id;
-    return el;
+    return carry(el, s);
   };
   const kidsOf = (s) => live.filter((k) => k.parent === s.id);
   const nest = (s) => {
