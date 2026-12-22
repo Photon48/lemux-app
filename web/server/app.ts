@@ -287,9 +287,11 @@ function list() {
         },
       ];
     });
-  // a CLI opened on a new session has no transcript until something is said
+  // a CLI opened on a new session has no transcript until something is said, and
+  // then one with no name until something is said that can be its name
+  const named = new Set(rows.map((r) => r.id));
   for (const [id, cli] of clis)
-    if (!ids.has(id))
+    if (!named.has(id) && now(id) === id)
       rows.push({
         id,
         title: 'new session',
@@ -297,8 +299,9 @@ function list() {
         state: 'idle',
         archived: false,
         live: true,
-        file: '',
-        branch: (branchesNow.find((b) => b.path === cli.cwd) ?? branchesNow[0]).name,
+        file: ids.has(id) ? fileOf(id) : '',
+        branch: (ids.has(id) ? branchOf(id) : (branchesNow.find((b) => b.path === cli.cwd) ?? branchesNow[0]))
+          .name,
       });
   return rows.sort((a, b) => b.mtime - a.mtime);
 }
@@ -768,7 +771,8 @@ const server = http.createServer((req, res) => {
 // The working area is claude itself: the real CLI in a pty, started the way
 // `cc` starts it, one per session. It keeps running when the page looks at
 // another session or goes away, and the page comes back to it as it left it.
-type Cli = { term: pty.IPty; tail: string; sockets: Set<WebSocket>; cwd: string };
+// typed: someone wrote in it, so it is theirs to come back to even with nothing said yet
+type Cli = { term: pty.IPty; tail: string; sockets: Set<WebSocket>; cwd: string; typed: boolean };
 const clis = new Map<string, Cli>();
 const wss = new WebSocketServer({ noServer: true });
 const HELPER = path.join(
@@ -849,7 +853,7 @@ function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
     ['--dangerously-skip-permissions', ...how, ...(ask ? [ask] : [])],
     size
   );
-  const cli: Cli = { term, tail: '', sockets: new Set(), cwd: size.cwd };
+  const cli: Cli = { term, tail: '', sockets: new Set(), cwd: size.cwd, typed: false };
   term.onData((d) => {
     cli.tail = (cli.tail + d).slice(-300_000);
     for (const ws of cli.sockets) ws.send(d);
@@ -901,6 +905,8 @@ function compactIn(ws: WebSocket, id: string, size: Size) {
     ws.close(1000, copy);
   });
 }
+// keys that write something, or a paste; not the mouse, focus, arrows or the terminal's own replies
+const typing = (d: string) => !d.startsWith('\x1b') || d.startsWith('\x1b[200~');
 // what the page sends: keys typed, or the size the terminal now has
 function keys(raw: unknown): { d?: string; r?: [number, number] } {
   try {
@@ -935,13 +941,15 @@ server.on('upgrade', (req, socket, head) => {
     cli.sockets.add(ws);
     ws.on('close', () => {
       cli.sockets.delete(ws);
-      // nobody is looking and nothing was ever said in it: not worth keeping running
-      if (!cli.sockets.size && !fs.existsSync(fileOf(id))) closeCli(id);
+      // nobody is looking, nothing was ever said in it and nothing was typed: not worth keeping
+      // running. A draft is kept: the person went to look at another session and is coming back.
+      if (!cli.sockets.size && !cli.typed && !fs.existsSync(fileOf(id))) closeCli(id);
     });
     ws.on('message', (raw) => {
       const m = keys(raw);
       if (m.d) {
         hold(cli.term.pid, m.d);
+        cli.typed ||= typing(m.d);
         cli.term.write(m.d);
       }
       if (m.r) cli.term.resize(m.r[0], m.r[1]);
