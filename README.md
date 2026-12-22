@@ -70,7 +70,7 @@ work the same way.
 
 Each git branch gets its own folder (a git worktree) and its own list of
 sessions, so work there leaves `main` alone. The switcher at the top moves
-between branches; **Branches** shows them all as a map.
+between branches.
 
 <p align="center">
   <img src="assets/branches.webp" alt="The branch switcher opened, a branch picked, and its session running in a worktree of its own." width="100%">
@@ -94,7 +94,6 @@ the install.
 - **Keep the list tidy.** Rename, archive, or delete to the Trash.
 
 ```sh
-lemux-app --web       # conversations drawn as a web page, instead of the terminal
 lemux-app ~/code/app  # another folder
 ```
 

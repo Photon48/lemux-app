@@ -190,7 +190,7 @@ function listed(r: Read, j: Record<string, unknown> | undefined, text: string, a
           learn(r, e.slug, { url: e.url, title: typeof e.title === 'string' ? e.title : undefined, at });
   for (const m of text.matchAll(LISTED)) {
     const id = linkId(m[2]);
-    if (id) r.names.set(id, m[1]);
+    if (id) r.names.set(id, plain(m[1]) ?? m[1]);
   }
 }
 // a link said somewhere: keyed by its id until a tool's answer ties it to a slug
@@ -198,7 +198,11 @@ const linked = (r: Read, url: string, use: Use) => {
   const id = linkId(url);
   if (id) note(r.uses, 'id:' + id, { ...use, url: url.replace(/[).,;]+$/, '') });
 };
-function learn(r: Read, slug: string, k: Known) {
+// A tool that reads an artifact hands its title inside a tag that marks it as
+// someone else's words (<untrusted-document-…>). The title is what is inside.
+const plain = (title?: string) => title?.replace(/<\/?untrusted-[\w-]*>?/g, '').trim() || undefined;
+function learn(r: Read, slug: string, given: Known) {
+  const k = { ...given, title: plain(given.title) };
   const old = r.known.get(slug);
   const newer = !old || k.at >= old.at;
   r.known.set(slug, {
@@ -303,14 +307,18 @@ export function readFile(file: string): Read {
 // ---------- a session ----------
 // mine: the session's transcript and its parents'; folder: every transcript of
 // the folder, for what the tools said about an artifact somewhere else.
-export function artifactsOf(mine: string[], folder: string[]): Art[] {
+// what every transcript of the folder says about artifacts, put together
+function gather(files: Iterable<string>) {
   const all = fresh();
-  for (const f of new Set([...folder, ...mine])) {
+  for (const f of new Set(files)) {
     const r = readFile(f);
     for (const [slug, k] of r.known) learn(all, slug, k);
     for (const [slug, at] of r.gone) all.gone.set(slug, Math.max(at, all.gone.get(slug) ?? 0));
     for (const [id, title] of r.names) all.names.set(id, title);
   }
+  return all;
+}
+function seen(all: ReturnType<typeof gather>, mine: string[]): Art[] {
   const uses = new Map<string, Use>();
   for (const f of new Set(mine))
     for (const [key, u] of readFile(f).uses) {
@@ -335,3 +343,35 @@ export function artifactsOf(mine: string[], folder: string[]): Art[] {
     .filter((a) => a.url || a.title)
     .sort((a, b) => b.at - a.at);
 }
+export function artifactsOf(mine: string[], folder: string[]): Art[] {
+  return seen(gather([...folder, ...mine]), mine);
+}
+// What an artifact is known by wherever it turns up: its slug, else the id in its link.
+export const keyOf = (a: { slug?: string; url?: string }) => a.slug ?? linkId(a.url ?? '') ?? a.url ?? '';
+// Every artifact of the folder, with what each session did to it. `sessions`
+// gives each session's transcripts: its own and those of the copies it replaced.
+export type Piece = Omit<Art, 'did'> & { key: string; by: Record<string, Did> };
+export function artifactsAcross(sessions: Record<string, string[]>, folder: string[]): Piece[] {
+  const all = gather([...folder, ...Object.values(sessions).flat()]);
+  const pieces = new Map<string, Piece>();
+  for (const [id, files] of Object.entries(sessions))
+    for (const { did, ...a } of seen(all, files)) {
+      const key = keyOf(a);
+      if (!key) continue;
+      const p = pieces.get(key) ?? { ...a, key, by: {} };
+      p.at = Math.max(p.at, a.at);
+      p.by[id] = did;
+      pieces.set(key, p);
+    }
+  return [...pieces.values()].sort((a, b) => b.at - a.at);
+}
+// the artifacts a tool call is about: the slug it names, and for the Docs connector the links in it
+export function namedIn(tool: string, input: Record<string, unknown>): string[] {
+  if (/^mcp__claude-artifacts__/.test(tool))
+    return typeof input.slug === 'string' && SLUG.test(input.slug) ? [input.slug] : [];
+  if (!tool.includes('Claude_Docs')) return [];
+  const text = JSON.stringify(input);
+  return [...new Set([...text.matchAll(LINK)].map((m) => m[1]))];
+}
+export const isSlug = (s: string) => SLUG.test(s);
+export const idInLink = linkId;

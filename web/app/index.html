@@ -26,8 +26,12 @@
             <button id="arch-older">archive older ▾</button>
           </div>
         </div>
-        <div class="sec" id="arts-sec">
-          <h2>Artifacts</h2>
+        <div class="sec" id="specs-sec" hidden>
+          <h2>Specs</h2>
+          <div class="specs" id="specs"></div>
+        </div>
+        <div class="sec" id="arts-sec" hidden>
+          <h2><button id="arts-fold">Artifacts</button></h2>
           <ul class="art" id="arts"></ul>
         </div>
       </aside>
@@ -35,28 +39,23 @@
         <div class="nav">
           <div class="crumbs" id="crumbs"></div>
           <span class="pill" id="pill"><span class="dot"></span><span id="pill-text"></span></span>
-          <span class="seg" id="view"
-            ><button data-view="terminal">Terminal</button><button data-view="web">Web</button></span
-          >
-          <button class="act" id="terminal">Terminal</button>
           <button class="act" id="compact">Compact</button>
-          <button class="act" id="branches" hidden>Branches</button>
         </div>
-        <div id="bmap"></div>
-        <div id="cli"><div id="cli-body"></div></div>
-        <div class="scroll" id="scroll"><div class="col" id="col"></div></div>
-        <div class="compose">
-          <div class="box">
-            <textarea id="in" rows="1" placeholder="Ask cc…"></textarea>
-            <div class="tools">
-              <button id="at">@ session</button>
-              <button id="attach">⤴ attach file</button>
-              <span>enter sends · shift+enter newline</span>
-              <button class="send" id="send">Send</button>
-            </div>
-          </div>
+        <div class="strip" id="strip" hidden>
+          <div id="strip-specs"></div>
+          <div id="strip-files"></div>
+          <div id="strip-arts"></div>
         </div>
+        <div class="work" id="work">
+          <div id="cli"><div id="cli-body"></div></div>
+          <section class="viewer" id="viewer" tabindex="-1" hidden>
+            <div id="viewer-head"></div>
+            <div class="viewer-body" id="viewer-body"></div>
+          </section>
+        </div>
+        <div class="asks" id="asks"></div>
       </main>
+      <aside class="shared" id="shared"></aside>
     </div>
     <div class="menu" id="menu" hidden></div>
     <div class="askbar" id="askbar" hidden>
@@ -70,8 +69,8 @@
         <div id="term-body"></div>
       </div>
     </div>
+    <div class="veil" id="veil" hidden></div>
     <div class="toast" id="toast"></div>
-    <input type="file" id="file" multiple hidden />
     <script type="module" src="/app.js"></script>
   </body>
 </html>

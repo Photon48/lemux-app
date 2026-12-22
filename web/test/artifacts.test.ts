@@ -126,3 +126,27 @@ test('the folder names a link, a parent lends its artifacts, a deleted one is go
   ]);
   assert.equal(arts.find((a) => a.title === 'Pitch')?.slug, DECK);
 });
+
+test('a title handed over inside an untrusted-document tag is the title without the tag', () => {
+  const slug = '0a1b2c3d-1111-4222-8333-444455556666';
+  const url = `https://claude.ai/artifact/${slug}`;
+  const maker = file([
+    said('user', 'make the widgets page'),
+    call('t1', 'mcp__claude-artifacts__publish_version', {
+      title: 'Kiki route widgets',
+      content: '<!DOCTYPE html>',
+    }),
+    answer('t1', { slug, url, title: 'Kiki route widgets' }),
+  ]);
+  const reader = file([
+    said('user', 'look at the widgets page'),
+    call('t2', 'mcp__claude-artifacts__read_artifact', { slug }),
+    answer('t2', {
+      slug,
+      url,
+      title: '<untrusted-document-9f3a>Kiki route widgets</untrusted-document-9f3a>',
+    }),
+  ]);
+  for (const mine of [maker, reader])
+    assert.equal(artifactsOf([mine], [maker, reader])[0].title, 'Kiki route widgets');
+});

@@ -20,18 +20,15 @@ case "${1:-}" in
     cat <<'USAGE'
 lemux-app — every Claude Code session of a folder, in the browser
 
-  lemux-app [--web] [folder]      folder defaults to the current one
+  lemux-app [folder]      folder defaults to the current one
 
 The working area is the real claude CLI for the session you pick.
---web opens the web view of the conversations instead.
 
 Env: PORT (default 4400), LEMUX_APP_NO_OPEN=1 to not open the browser.
 USAGE
     exit 0 ;;
 esac
 
-VIEW=""
-if [ "${1:-}" = "--web" ]; then VIEW=web; shift; fi
 DIR="${1:-$PWD}"
 [ -d "$DIR" ] || die "no such folder: $DIR"
 DIR=$(cd "$DIR" && pwd)
@@ -42,4 +39,4 @@ if [ ! -d "$WEB/node_modules" ]; then
   (cd "$WEB" && npm install --silent) || die "npm install failed"
 fi
 
-LEMUX_APP_DIR="$DIR" LEMUX_APP_VIEW="$VIEW" exec "$WEB/node_modules/.bin/tsx" "$WEB/server/app.ts"
+LEMUX_APP_DIR="$DIR" exec "$WEB/node_modules/.bin/tsx" "$WEB/server/app.ts"

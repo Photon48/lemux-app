@@ -1,32 +1,30 @@
 // lemux-app — the sessions view. Every Claude Code session of one folder in a
-// list, one conversation on screen. It runs sessions with the workstation's
-// runner (sessions.ts) and reads them with its transcript reader; what it adds
-// is the list: names, archive, delete, branch, @references, and compacting
-// with tinify-claude. Names live in the transcripts themselves, so the
-// terminal's /resume list shows the same ones.
+// list, and the real claude CLI for one of them on screen. It reads sessions
+// with the workstation's transcript reader; what it adds is the list: names,
+// archive, delete, branch, and compacting with tinify-claude. Names live in the
+// transcripts themselves, so the terminal's /resume list shows the same ones.
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LEMUX_DIR } from './tree.js';
-import {
-  PROJECTS,
-  munge,
-  turns,
-  textOf,
-  toolSummary,
-  clipInput,
-  resumePointBefore,
-  ending,
-} from './transcript.js';
+import { PROJECTS, munge, turns, textOf, ending } from './transcript.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 import * as pty from 'node-pty';
-import * as S from './sessions.js';
-import { PermissionReplySchema } from './schemas.js';
+import { CLAUDE_BIN } from './sessions.js';
 import { insideDir } from './paths.js';
-import { artifactsOf } from './artifacts.js';
+import { artifactsOf, artifactsAcross, namedIn, isSlug, idInLink } from './artifacts.js';
+import * as W from './workshop.js';
+import * as L from './lock.js';
+import { lastEdited, type Last } from './lastedited.js';
+import { shared } from './parts/shared.js';
+import { merge, mergeNow, draftAfter, reopened } from './parts/merge.js';
+import { cut } from './parts/cut.js';
+import { firstPrompt } from './parts/cut-transcript.js';
+import { search } from './parts/search.js';
 
 const DIR = fs.realpathSync(process.env.LEMUX_APP_DIR || process.cwd());
 const HOME = path.join(PROJECTS, munge(DIR)); // where Claude Code keeps this folder's transcripts
@@ -147,7 +145,9 @@ type Store = {
   replaced: Record<string, string>;
   parent: Record<string, string>;
   marks: Record<string, string>;
-  cut: Record<string, string>; // gone back: the first message left behind, until the next one is sent
+  folded: Record<string, string>; // merged: a session → the one it went into; it stays on disk and is never run again
+  continues: Record<string, string>; // cut in two: the session that took the later turns
+  workshop?: Record<string, unknown>; // by folder: who holds and owns what (workshop.ts)
 };
 const STORE = path.join(LEMUX_DIR, 'app.json');
 function load(): Store {
@@ -157,7 +157,7 @@ function load(): Store {
   } catch {
     /* first run */
   }
-  return { archived: [], replaced: {}, parent: {}, marks: {}, cut: {}, ...saved };
+  return { archived: [], replaced: {}, parent: {}, marks: {}, folded: {}, continues: {}, ...saved };
 }
 function save(change: (s: Store) => void) {
   const s = load();
@@ -166,9 +166,324 @@ function save(change: (s: Store) => void) {
   fs.writeFileSync(`${STORE}.tmp`, JSON.stringify(s, null, 2) + '\n');
   fs.renameSync(`${STORE}.tmp`, STORE);
 }
+// This folder's workshop: who holds which spec, who owns which artifact, what was merged.
+const shop = () => W.read(load().workshop?.[DIR]);
+function reshape(change: (w: W.Workshop) => void) {
+  save((s) => {
+    const w = W.read(s.workshop?.[DIR]);
+    change(w);
+    (s.workshop ??= {})[DIR] = w;
+  });
+  broadcast({ type: 'workshop' });
+}
+const titleOf = (id: string) => meta(id)?.title || 'a session that is gone';
+
+// What every session is told when it starts: the core guide, with this folder's
+// paths in it. It goes into the system prompt, so it is still there after a
+// compact. The CLI otherwise keeps the system prompt a conversation was first
+// started with, so a session from before the workshop, or a side quest of one,
+// would never be told: hence "snapshot off", on every launch.
+const BIN = path.join(HERE, '..', 'bin'); // the `workshop` command
+const GUIDE = path.join(LEMUX_DIR, 'guides', `${munge(DIR)}.md`);
+function writeGuide() {
+  fs.mkdirSync(path.dirname(GUIDE), { recursive: true });
+  fs.writeFileSync(GUIDE, W.guideFor(fs.readFileSync(path.join(HERE, '..', 'agent-guide.md'), 'utf8'), DIR));
+}
+// And every CLI is handed the lock: a hook that asks the app before a tool call
+// that names a spec or a shared file (lock.ts decides).
+const LOCK = path.join(LEMUX_DIR, 'lock-settings.json');
+function writeLock() {
+  const hook = `'${path.join(BIN, 'lemux-lock').replaceAll("'", "'\\''")}'`;
+  fs.writeFileSync(LOCK, JSON.stringify(L.settings(hook), null, 2) + '\n');
+}
+const TOLD = ['--append-system-prompt-file', GUIDE, '--system-prompt-snapshot', 'off', '--settings', LOCK];
+// a session's CLI is about to use a tool: may it?
+function lockSays(me: string, b: Record<string, unknown>): string {
+  const input = typeof b.tool_input === 'object' && b.tool_input !== null ? b.tool_input : {};
+  const tool = str(b.tool_name);
+  const about = tool.startsWith('mcp__') ? namedIn(tool, input as Record<string, unknown>) : [];
+  const all = about.length ? artNow() : [];
+  const arts = about
+    // the Docs connector names much that is no artifact of this folder; the artifact tools name only artifacts
+    .filter((key) => !tool.includes('Claude_Docs') || all.some((p) => p.key === key))
+    .map((key) => ({ key, title: artTitle(key, all), mine: W.owns(shop(), me, key) }));
+  const v = L.verdict(
+    { tool, input: input as Record<string, unknown>, cwd: str(b.cwd) || DIR },
+    {
+      arts,
+      main: DIR,
+      branches: branchesNow.filter((x) => x.path && !x.def).map((x) => x.path),
+      shop: shop(),
+      me,
+      title: titleOf,
+      store: STORE,
+    }
+  );
+  const made = v.created;
+  if (made) reshape((w) => W.created(w, made, me)); // the session that writes a new spec holds it
+  return v.deny ? JSON.stringify(L.refused(v.deny)) : '';
+}
+
+// Who is calling. The page holds a word no session was given: a gesture that
+// changes the workshop must come with it, so a session cannot make the
+// person's gesture for them. Each CLI gets a word of its own, which says only
+// which session it is.
+const PAGE = crypto.randomUUID();
+// The word reaches the page only through a link the app itself opens in the
+// person's browser, good once. Fetching the page any other way gets no word,
+// so a session cannot fetch it and then answer for the person.
+const onceKeys = new Set<string>();
+function keyed(): string {
+  const k = crypto.randomUUID();
+  onceKeys.add(k);
+  return k;
+}
+const tokens = new Map<string, string>(); // a CLI's word → its session
+let listeningOn = 0; // the port, once the server is up
+function known(id: string): string {
+  for (const [t, x] of tokens) if (x === id) return t;
+  const t = crypto.randomUUID();
+  tokens.set(t, id);
+  return t;
+}
+const sessionEnv = (id: string) => ({
+  LEMUX_SESSION: id,
+  LEMUX_TOKEN: known(id),
+  LEMUX_URL: `http://127.0.0.1:${listeningOn}`,
+});
+
+// A session asked to be given something. Nothing changes until the person
+// answers in the app; the session's `workshop` command waits for that.
+type Ask = {
+  id: string;
+  by: string;
+  kind: 'spec' | 'artifact';
+  what: string;
+  at: number;
+  waiting: Set<(yes: boolean) => void>;
+};
+const asks: Ask[] = [];
+function settle(askId: string, yes: boolean): boolean {
+  const i = asks.findIndex((a) => a.id === askId);
+  if (i < 0) return false;
+  const [a] = asks.splice(i, 1);
+  // the spec may have moved or gone since it was asked for: finished text is given to nobody
+  if (a.kind === 'spec' && !W.specsIn(DIR).some((s) => s.name === a.what && s.group.held)) yes = false;
+  if (yes) reshape((w) => (a.kind === 'spec' ? W.pass(w, a.what, a.by) : W.give(w, a.what, a.by)));
+  else broadcast({ type: 'workshop' });
+  for (const tell of a.waiting) tell(yes);
+  return true;
+}
+// the question as the person reads it
+function asked(a: Ask) {
+  const w = shop();
+  const by = `"${titleOf(a.by)}"`;
+  const holder = W.holderOf(w, a.what);
+  return {
+    id: a.id,
+    by: a.by,
+    kind: a.kind,
+    what: a.what,
+    at: a.at,
+    question:
+      a.kind === 'artifact'
+        ? `Add ${by} as an owner of ${artTitle(a.what)}? It will be able to view and edit it.`
+        : holder
+          ? `Pass ${a.what} from "${titleOf(holder)}" to ${by}? ${by} will be the only session that can edit it.`
+          : `Give ${a.what} to ${by}? ${by} will be the only session that can edit it.`,
+  };
+}
+const ASK_WAIT = Number(process.env.LEMUX_ASK_WAIT) || 100_000;
+function raise(
+  by: string,
+  kind: Ask['kind'],
+  what: string,
+  req: http.IncomingMessage
+): Promise<boolean | null> {
+  let a = asks.find((x) => x.by === by && x.kind === kind && x.what === what);
+  if (!a) {
+    a = { id: crypto.randomUUID(), by, kind, what, at: Date.now(), waiting: new Set() };
+    asks.push(a);
+    broadcast({ type: 'workshop' });
+  }
+  const { waiting } = a;
+  return new Promise((done) => {
+    const tell = (yes: boolean | null) => {
+      clearTimeout(timer);
+      waiting.delete(tell);
+      done(yes);
+    };
+    const timer = setTimeout(() => tell(null), ASK_WAIT);
+    waiting.add(tell);
+    req.on('close', () => tell(null)); // the command was stopped; the question stays up for the person
+  });
+}
+
+// What the `workshop` command gets back, in words the session reads.
+async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchParams): Promise<string> {
+  const todo = q.get('do') || 'status';
+  const said = (q.get('what') || '').trim();
+  for (const part of PARTS) {
+    const theirs = await part.says?.(me, todo, said, app);
+    if (theirs !== undefined) return theirs;
+  }
+  const w = shop();
+  const specs = W.specsIn(DIR);
+  const quoted = (id: string) => `"${titleOf(id)}"`;
+  const spec = (name: string) => {
+    const s = specs.find((x) => x.name === name);
+    return s ? `${name} (${s.group.name})` : `${name} (its file is gone)`;
+  };
+  if (todo === 'status') {
+    const arts = artNow();
+    const art = (key: string) => {
+      const a = arts.find((p) => p.key === key);
+      return a ? `${a.title}${a.url ? ` ${a.url}` : ''} (${key})` : key;
+    };
+    const mine = W.holdings(shop(), me);
+    const list = (names: string[], show: (n: string) => string) =>
+      names.map((n) => `  ${show(n)}`).join('\n');
+    return [
+      `You are ${quoted(me)}.`,
+      mine.holds.length ? `You hold:\n${list(mine.holds, spec)}` : 'You hold no spec.',
+      ...(mine.reads.length
+        ? [
+            `You can read, not write:\n${list(mine.reads, (n) => {
+              const h = W.holderOf(w, n);
+              return `${spec(n)}, ${h ? `held by ${quoted(h)}` : 'held by nobody'}`;
+            })}`,
+          ]
+        : []),
+      'Every session can read the specs in To do and Completed.',
+      ...asks
+        .filter((a) => a.by === me)
+        .map((a) => `Asked for, and the person has not answered yet: ${a.what}`),
+      mine.owns.length ? `You own these artifacts:\n${list(mine.owns, art)}` : 'You own no artifact.',
+      ...(mine.shared.length ? [`Shared with every session:\n${list(mine.shared, art)}`] : []),
+      ...(mine.merged.length
+        ? [
+            `Merged into you (search their transcripts, never wake them):\n${list(
+              mine.merged,
+              (id) => `${quoted(id)} ${fileOf(id)}`
+            )}`,
+          ]
+        : []),
+      `Specs are in ${DIR}: ${W.GROUPS.map((g) => `${g.folder}/`).join(' ')}`,
+    ].join('\n');
+  }
+  if (!said)
+    return `workshop: say what. For example: workshop ${todo} ${todo === 'own' ? '<artifact>' : '<spec>'}`;
+  if (todo === 'own') {
+    const { all, hits, key } = artCalled(said);
+    if (hits.length > 1)
+      return `Refused. More than one artifact is called ${said}: ${hits.map((p) => p.key).join(', ')}. Name one by its id.`;
+    if (!key)
+      return `Refused. No artifact of this project is called ${said}. The artifacts: ${all.map((p) => `${p.title} (${p.key})`).join(', ') || 'none yet'}`;
+    const name = artTitle(key, all);
+    if (W.owns(shop(), me, key)) return `You already own ${name}.`;
+    const yes = await raise(me, 'artifact', key, req);
+    return yes === null
+      ? `No answer yet. Nothing changed. The question is still showing in the app; run "workshop" later to see whether you own ${name}.`
+      : yes
+        ? `The person agreed. You now own ${name}.`
+        : `Declined. You were not added as an owner of ${name}.`;
+  }
+  const found = W.specsCalled(specs, said);
+  if (todo === 'who') {
+    const a = found.length ? undefined : artCalled(said).hits[0];
+    if (a)
+      return a.shared
+        ? `${a.title} is shared with every session.`
+        : `${a.title} is owned by ${a.owners.map(quoted).join(', ') || 'nobody'}.`;
+    if (!found.length)
+      return `No spec or artifact is called ${said}. The specs: ${specs.map((s) => s.name).join(', ') || 'none yet'}`;
+    return found
+      .map((s) => {
+        const h = W.holderOf(w, s.name);
+        const readers = w.specs[s.name]?.readers ?? [];
+        return [
+          `${s.file} (${s.group.name}): `,
+          !s.group.held
+            ? 'no session edits it; every session can read it'
+            : h
+              ? `held by ${quoted(h)}`
+              : 'held by nobody',
+          s.group.held && readers.length ? `; ${readers.map(quoted).join(', ')} can read it` : '',
+          h === me ? ' (that is you)' : '',
+        ].join('');
+      })
+      .join('\n');
+  }
+  if (todo !== 'take') return `workshop: no such request: ${todo}. Run "workshop help".`;
+  if (!found.length)
+    return `Refused. No spec is called ${said}. The specs: ${specs.map((s) => s.name).join(', ') || 'none yet'}`;
+  if (found.length > 1)
+    return `Refused. More than one spec fits ${said}: ${found.map((s) => s.file).join(', ')}. Name one.`;
+  const [s] = found;
+  if (W.holderOf(w, s.name) === me) return `You already hold ${s.name}.`;
+  if (!s.group.held) return W.refusal(w, me, s, 'write', titleOf);
+  const yes = await raise(me, 'spec', s.name, req);
+  if (yes === null)
+    return `No answer yet. Nothing changed. The question is still showing in the app; run "workshop" later to see whether you hold ${s.name}.`;
+  const holder = W.holderOf(shop(), s.name);
+  return yes
+    ? `The person agreed. You now hold ${s.name}, at ${s.file}.`
+    : `Declined. You were not given ${s.name}. It stays with ${holder ? quoted(holder) : 'nobody'}.`;
+}
+// What the page shows of the workshop.
+// A spec nobody holds says which session last edited it: a hint for the person
+// who is about to hand it to one, and no more than that. Read from every
+// transcript of the folder, so it is kept for a minute.
+let lasts: Record<string, Last> = {};
+let lastsAt = 0;
+function lastEditor(name: string): string {
+  if (Date.now() - lastsAt > 60_000) {
+    lasts = lastEdited(DIR, load().replaced);
+    lastsAt = Date.now();
+  }
+  return lasts[name]?.session ?? '';
+}
+function specRow(s: W.SpecFile, w = shop()) {
+  const holder = s.group.held ? W.holderOf(w, s.name) : '';
+  return {
+    name: s.name,
+    group: s.group.key,
+    file: s.file,
+    progress: s.progress,
+    holder,
+    readers: s.group.held ? (w.specs[s.name]?.readers ?? []) : [],
+    ...(s.group.held && !holder && lastEditor(s.name) ? { last: lastEditor(s.name) } : {}),
+  };
+}
+function workshopNow() {
+  const w = shop();
+  return {
+    groups: W.GROUPS,
+    specs: W.specsIn(DIR).map((s) => specRow(s, w)),
+    artifacts: artNow(),
+    merged: w.merged,
+    merging: mergeNow(),
+    asks: asks.map(asked),
+  };
+}
+// The person moved a spec to another status: its file goes to that folder.
+function moveSpec(s: W.SpecFile, to: W.Group) {
+  if (s.group.key === to.key) return;
+  const there = path.join(DIR, to.folder, s.name);
+  if (fs.existsSync(there)) throw new Error(`${to.name} already has a spec called ${s.name}`);
+  fs.mkdirSync(path.dirname(there), { recursive: true });
+  fs.renameSync(s.file, there);
+  reshape((w) => W.moved(w, s.name, to));
+}
 
 // ---------- the list ----------
-const firstSaid = (f: string) => textOf(turns(f, true).find((t) => t.role === 'user')?.blocks ?? [])[0] ?? '';
+function firstSaid(f: string): string {
+  const said = textOf(turns(f, true).find((t) => t.role === 'user')?.blocks ?? [])[0] ?? '';
+  // compacted: what comes first now is the CLI's own summary, and the person's words are above it
+  return said.startsWith('This session is being continued from a previous conversation')
+    ? firstPrompt(f) || said
+    : said;
+}
 type Meta = {
   id: string;
   title: string;
@@ -263,6 +578,7 @@ function list() {
     return id;
   };
   const rows = [...ids]
+    .filter((id) => !st.folded[id]) // merged into another
     .filter((id) => now(id) === id) // an original is out of sight for as long as its tiny copy exists
     .flatMap((id) => {
       const m = meta(id);
@@ -271,19 +587,19 @@ function list() {
       const on = branchOf(id);
       // it started on one branch and moved to another: the first keeps a way to it
       const from = holding(m.born);
-      const ours = S.stateOf(id);
       return [
         {
           id,
           title: m.title,
           mtime: m.at,
-          state: ours && ours !== 'idle' ? ours : atWork(m) ? 'busy' : 'idle',
+          state: atWork(m) ? 'busy' : 'idle',
           archived: st.archived.includes(id),
           live: clis.has(id), // its CLI is open here
           file: fileOf(id),
           branch: on.name,
           ...(from && from !== on ? { from: from.name } : {}),
           ...(parent && parent !== id ? { parent, excerpt: st.marks[id] } : {}),
+          ...(st.continues[id] ? { continues: now(st.continues[id]) } : {}),
         },
       ];
     });
@@ -291,7 +607,7 @@ function list() {
   // then one with no name until something is said that can be its name
   const named = new Set(rows.map((r) => r.id));
   for (const [id, cli] of clis)
-    if (!named.has(id) && now(id) === id)
+    if (!named.has(id) && now(id) === id && !st.folded[id])
       rows.push({
         id,
         title: 'new session',
@@ -313,7 +629,7 @@ function artifacts(id: string) {
   const { parent, replaced } = load();
   const original = Object.fromEntries(Object.entries(replaced).map(([o, copy]) => [copy, o]));
   const mine: string[] = [];
-  for (const todo = [id]; todo.length;) {
+  for (const todo = [id, ...(shop().merged[id] ?? [])]; todo.length;) {
     const at = todo.pop()!;
     if (mine.includes(fileOf(at))) continue;
     mine.push(fileOf(at));
@@ -331,20 +647,63 @@ function artifacts(id: string) {
   });
   return artifactsOf(mine, folder);
 }
+// Every artifact of the folder, whichever session is open, with its owners. One
+// met for the first time belongs to the sessions that made or changed it; a
+// session that only opened or linked it does not own it.
+function artNow() {
+  const { replaced } = load();
+  const sessions: Record<string, string[]> = {};
+  for (const r of list()) {
+    const mine = [r.id, ...(shop().merged[r.id] ?? [])]; // what was merged into it was made by it now
+    for (let more = true; more;) {
+      more = false;
+      for (const [old, copy] of Object.entries(replaced))
+        if (mine.includes(copy) && !mine.includes(old)) more = !!mine.push(old);
+    }
+    sessions[r.id] = mine.map(fileOf);
+  }
+  const folder = branchesNow.flatMap((b) => {
+    try {
+      return fs
+        .readdirSync(b.home)
+        .filter((n) => n.endsWith('.jsonl'))
+        .map((n) => path.join(b.home, n));
+    } catch {
+      return [];
+    }
+  });
+  const all = artifactsAcross(sessions, folder);
+  const makers = (by: Record<string, string>) =>
+    Object.entries(by)
+      .filter(([, did]) => did === 'made' || did === 'edited')
+      .map(([id]) => id);
+  if (all.some((p) => !shop().artifacts[p.key]))
+    reshape((w) => all.forEach((p) => W.firstSeen(w, p.key, makers(p.by))));
+  const w = shop();
+  return all.map((p) => ({
+    key: p.key,
+    slug: p.slug,
+    url: p.url,
+    title: p.title || 'Untitled artifact',
+    kind: p.kind,
+    at: p.at,
+    owners: w.artifacts[p.key]?.owners ?? [],
+    shared: w.artifacts[p.key]?.shared === true,
+  }));
+}
+// the artifact a session or the page means by a slug, a link or a title
+function artCalled(said: string) {
+  const all = artNow();
+  const want = idInLink(said) ?? said;
+  const hits = all.filter(
+    (p) => p.key === want || p.slug === want || p.title.toLowerCase() === said.toLowerCase()
+  );
+  return { all, hits, key: hits.length === 1 ? hits[0].key : !hits.length && isSlug(want) ? want : '' };
+}
+const artTitle = (key: string, all = artNow()) =>
+  all.find((p) => p.key === key)?.title ?? `the artifact ${key}`;
 
 // ---------- actions ----------
-// @name: the session is told where the other one's transcript is, not handed a copy of it.
-// A session dragged onto this one is pointed at its snapshot instead, if it has one.
-function reference(id: string, into = ''): string {
-  const m = meta(id);
-  if (!m) return '';
-  const name = m.title.replace(/"/g, "'");
-  const snap = into && snapOf(into, id);
-  if (fs.existsSync(snap))
-    return `<lemux-context session="${name}" scope="ref">\n@${name} is another Claude Code session the person is pointing you at. A tiny copy of it, taken when they brought it in, is the file ${snap} (JSONL, one record per line; the prompts and written replies word for word, tool calls and results left out; what was said is in .message.content). Read it when you need what was said there.\n</lemux-context>`;
-  return `<lemux-context session="${name}" scope="ref">\n@${name} is another Claude Code session the person is pointing you at. Its transcript is the file ${fileOf(id)} (JSONL, one record per line; what was said is in .message.content). Read it when you need what was said or done there.\n</lemux-context>`;
-}
-
 // A session dragged onto another is brought in as a snapshot: a tiny copy
 // made by tinify-claude, kept in temp for the session it was dropped on only.
 // The dragged session is not changed and the copy never joins the list (it is
@@ -395,7 +754,7 @@ function rename(id: string, name: string) {
     fileOf(id),
     JSON.stringify({ type: 'custom-title', customTitle: name, sessionId: id }) + '\n'
   );
-  broadcast({ type: 'state', sid: id, state: S.stateOf(id) ?? 'idle' });
+  broadcast({ type: 'state' });
 }
 
 // Gone from the list, recoverable from the Trash where there is one.
@@ -415,9 +774,11 @@ function replace(id: string, copy: string) {
     s.replaced[id] = copy;
     if (s.parent[id]) s.parent[copy] = s.parent[id];
     if (s.marks[id]) s.marks[copy] = s.marks[id];
-    if (s.cut[id]) s.cut[copy] = s.cut[id];
     if (s.archived.includes(id)) s.archived.push(copy);
   });
+  reshape((w) => W.replaced(w, id, copy)); // what it held, read and owned is the copy's
+  for (const part of PARTS) part.replaced?.(id, copy, app);
+  for (const a of asks) if (a.by === id) a.by = copy; // and so is what it was asking for
   if (fs.existsSync(snapsOf(id))) fs.renameSync(snapsOf(id), snapsOf(copy));
 }
 
@@ -493,56 +854,30 @@ const clients = new Set<http.ServerResponse>();
 function broadcast(msg: unknown) {
   for (const c of clients) c.write(`data: ${JSON.stringify(msg)}\n\n`);
 }
-S.onEvent((e) =>
-  broadcast(
-    e.type !== 'assistant'
-      ? e
-      : {
-          ...e,
-          blocks: e.blocks.map((b) => {
-            if (b.type === 'text') return { kind: 'text', text: b.text };
-            const input = b.input as Record<string, unknown> | undefined;
-            return {
-              kind: 'tool',
-              id: b.id,
-              name: b.name,
-              summary: toolSummary(b.name, input),
-              input: clipInput(input),
-            };
-          }),
-        }
-  )
-);
-
-// asked once, when the person first types "/"
-let commands:
-  | Promise<
-      { name: string; about: string; hint: string; aliases: unknown[]; builtin: boolean; screen: boolean }[]
-    >
-  | undefined;
-const slashCommands = () =>
-  (commands ??= S.supportedCommands(DIR)
-    .then((all) =>
-      all
-        .filter((c) => !c.name.startsWith('_'))
-        .map((c) => ({
-          name: c.name,
-          about: c.description.replace(/\s+/g, ' ').slice(0, 110),
-          hint: c.argumentHint,
-          aliases: 'aliases' in c && Array.isArray(c.aliases) ? c.aliases : [],
-          builtin: 'builtin' in c && c.builtin === true,
-          screen: c.screen,
-        }))
-    )
-    .catch(() => {
-      commands = undefined;
-      return [];
-    }));
-
 async function api(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
   await branches();
   if (req.method === 'GET') {
-    if (p === '/api/commands') return json(res, 200, await slashCommands());
+    if (p === '/api/workshop') return json(res, 200, workshopNow());
+    for (const part of PARTS)
+      if (await part.get?.(p, new URL(req.url || '/', 'http://localhost').searchParams, req, res, app))
+        return;
+    if (p === '/api/workshop/spec') {
+      const name = new URL(req.url || '/', 'http://localhost').searchParams.get('name');
+      const s = W.specsIn(DIR).find((x) => x.name === name);
+      if (!s) return json(res, 404, { error: 'that spec is gone' });
+      return json(res, 200, { ...specRow(s), text: fs.readFileSync(s.file, 'utf8') });
+    }
+    if (p === '/api/workshop/session') {
+      // a session's own command: it says who it is with the word its CLI was started with
+      const me = tokens.get(str(req.headers['x-lemux-token']));
+      const q = new URL(req.url || '/', 'http://localhost').searchParams;
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      return void res.end(
+        me
+          ? await workshopSays(me, req, q)
+          : 'workshop: lemux-app does not know this session. Nothing changed.'
+      );
+    }
     if (p === '/api/sessions')
       return json(res, 200, {
         dir: DIR,
@@ -558,61 +893,68 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     }
     const id = p.split('/')[3];
     if (p.startsWith('/api/artifacts/') && isId(id)) return json(res, 200, { artifacts: artifacts(id) });
-    if (p.startsWith('/api/session/') && isId(id)) {
-      S.acknowledge(id);
-      // gone back to an earlier point: what came after it is kept out of sight
-      const all = turns(fileOf(id), true);
-      const cut = all.findIndex((t) => t.uuid === load().cut[id]);
-      return json(res, 200, {
-        turns: cut < 0 ? all : all.slice(0, cut),
-        behind: cut < 0 ? 0 : all.length - cut,
-        state: S.stateOf(id) ?? 'idle',
-        asking: S.pendingPermissions(id),
-      });
-    }
+    if (p.startsWith('/api/session/') && isId(id)) return json(res, 200, { turns: turns(fileOf(id), true) });
     return json(res, 404, { error: 'not found' });
   }
   const b = await readBody(req);
   const id = isId(b.id) ? b.id : '';
-  if (p === '/api/send') {
-    const text = str(b.text).trim();
-    if (!id || !text) return json(res, 400, { error: 'nothing to send' });
-    closeCli(id); // sent from the web view: the session leaves its terminal
-    if (S.isLive(id)) return json(res, 409, { error: 'this session is still working' });
-    // A rewritten message, or a session that was taken back to an earlier
-    // point: carry on from just before that message; the rest stays behind in the file.
-    const cut = load().cut[id];
-    const from = isId(b.at) ? b.at : cut;
-    const at = from ? resumePointBefore(fileOf(id), new Set([from])) : undefined;
-    // taken back past its first message (stopped before cc answered): the session starts over
-    if (at === null && from === cut) remove(id);
-    else if (at === null) return json(res, 400, { error: 'that message is where the session starts' });
-    if (cut) save((s) => delete s.cut[id]);
-    const fresh = !fs.existsSync(fileOf(id));
-    const fork = fresh && isId(b.fork) && fs.existsSync(fileOf(b.fork)) ? b.fork : '';
-    const refs = (Array.isArray(b.refs) ? b.refs : [])
-      .filter(isId)
-      .map((r) => reference(r, id))
-      .filter(Boolean);
-    const excerpt = str(b.excerpt).slice(0, 1000);
-    if (fork)
-      save((s) => {
-        s.parent[id] = fork;
-        if (excerpt) s.marks[id] = excerpt;
-      });
-    void S.run({
-      sid: id,
-      dir: cwdFor(id, b.fork, b.branch),
-      prompt: [...refs, text].join('\n\n'),
-      display: text,
-      plain: true,
-      ...(at ? { resumeAt: at } : {}),
-      ...(fork ? { fork: { parent: fork } } : fresh ? { fresh: true } : {}),
-    })
-      // a side quest starts as a copy, name included: name it for what it was asked
-      .then(() => fork && rename(id, (str(b.name) || text).replace(/\s+/g, ' ').slice(0, 60)))
-      .catch((e: unknown) => broadcast({ type: 'error', sid: id, message: String(e) }));
+  if (p === '/api/show') {
+    show(listeningOn); // in the person's browser, never back to whoever asked
     return json(res, 200, { ok: true });
+  }
+  if (p === '/api/workshop/lock') {
+    // the hook of a CLI we started, saying who it is with the word it was given
+    const me = tokens.get(str(req.headers['x-lemux-token']));
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+    return void res.end(
+      me ? lockSays(me, b) : JSON.stringify(L.refused('Refused. lemux-app does not know this session.'))
+    );
+  }
+  if (p.startsWith('/api/workshop/')) {
+    // the workshop changes by the person's hand only
+    if (req.headers['x-lemux-page'] !== PAGE)
+      return json(res, 403, { error: 'only the person can do this, in the app' });
+    for (const part of PARTS) if (await part.post?.(p, b, req, res, app)) return;
+    if (p === '/api/workshop/answer') {
+      const a = asks.find((x) => x.id === str(b.ask));
+      if (!a || !settle(a.id, b.yes === true)) return json(res, 404, { error: 'that was already answered' });
+      const given = a.kind === 'spec' ? W.holderOf(shop(), a.what) === a.by : W.owns(shop(), a.by, a.what);
+      return b.yes === true && !given
+        ? json(res, 409, { error: `${a.what} is no longer something a session can be given` })
+        : json(res, 200, { ok: true });
+    }
+    if (/^\/api\/workshop\/(give|share)$/.test(p)) {
+      // an artifact's owners: one more, or every session
+      const key = str(b.artifact);
+      if (!key) return json(res, 400, { error: 'no artifact named' });
+      const to = isId(b.session) ? b.session : '';
+      if (!p.endsWith('share') && !to) return json(res, 400, { error: 'no session named' });
+      reshape((w) => (p.endsWith('share') ? W.share(w, key, b.on !== false) : W.give(w, key, to)));
+      return json(res, 200, { ok: true });
+    }
+    const spec = W.specsIn(DIR).find((s) => s.name === str(b.spec));
+    if (!spec) return json(res, 404, { error: 'that spec is gone' });
+    if (p === '/api/workshop/move') {
+      const to = W.groupOf(str(b.group));
+      if (!to) return json(res, 400, { error: 'no such status' });
+      moveSpec(spec, to);
+      return json(res, 200, { ok: true });
+    }
+    const who = isId(b.session) ? b.session : '';
+    if (!who) return json(res, 400, { error: 'no session named' });
+    if (p === '/api/workshop/pass') {
+      // a finished spec waiting to be built starts with this: it becomes In progress, and held
+      if (spec.group.key === 'done') return json(res, 409, { error: 'a Completed spec stays as it is' });
+      if (spec.group.key === 'todo') moveSpec(spec, W.groupOf('doing')!);
+      reshape((w) => W.pass(w, spec.name, who));
+      return json(res, 200, { ok: true });
+    }
+    if (p === '/api/workshop/read') {
+      if (!spec.group.held) return json(res, 409, { error: 'every session can read it already' });
+      reshape((w) => (b.on === false ? W.stopReading(w, spec.name, who) : W.letRead(w, spec.name, who)));
+      return json(res, 200, { ok: true });
+    }
+    return json(res, 404, { error: 'not found' });
   }
   if (p === '/api/snapshot') {
     if (!id || !isId(b.of) || b.of === id) return json(res, 400, { error: 'nothing to bring in' });
@@ -643,7 +985,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     if (!name) return json(res, 400, { error: 'a branch needs a name' });
     await git(DIR, 'check-ref-format', '--branch', name);
     const dir = path.join(DIR, '.claude', 'worktrees', name.replace(/[^\w.-]+/g, '-'));
-    await git(DIR, 'worktree', 'add', '-b', name, dir);
+    // made without the spec folders and the shared files: there is one copy of those, here
+    await git(DIR, 'worktree', 'add', '--no-checkout', '-b', name, dir);
+    await git(dir, 'sparse-checkout', 'set', '--no-cone', '/*', ...W.ONE_COPY.map((f) => `!/${f}/`));
+    await git(dir, 'checkout', name);
     // its folder is not one of the default branch's own changes
     if (!(await git(DIR, 'check-ignore', dir).catch(() => ''))) {
       const info = path.resolve(DIR, await git(DIR, 'rev-parse', '--git-common-dir'), 'info');
@@ -661,7 +1006,6 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     const ids = list()
       .filter((s) => s.branch === br.name)
       .map((s) => s.id);
-    if (ids.some((x) => S.isLive(x))) return json(res, 409, { error: 'a session on it is still working' });
     ids.forEach(closeCli);
     if (!br.gone) await git(DIR, 'worktree', 'remove', br.path); // git refuses one with changes not committed
     save((s) => (s.archived = [...new Set([...s.archived, ...ids])]));
@@ -674,23 +1018,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     return json(res, 200, { ok: true });
   }
   if (!id || !fs.existsSync(fileOf(id))) return json(res, 404, { error: 'unknown session' });
-  if (p === '/api/interrupt') return json(res, 200, { ok: await S.interrupt(id) });
-  if (p === '/api/rewind') {
-    // at: the first message to leave behind; none brings everything back
-    save((s) => (isId(b.at) ? (s.cut[id] = b.at) : delete s.cut[id]));
-    return json(res, 200, { ok: true });
-  }
-  if (p === '/api/permission') {
-    const reply = PermissionReplySchema.parse(b.reply);
-    return json(res, 200, { ok: S.answerPermission(id, str(b.reqId), reply) });
-  }
   if (p === '/api/rename') {
     const name = str(b.name).replace(/\s+/g, ' ').trim().slice(0, 120);
     if (!name) return json(res, 400, { error: 'a name needs letters' });
     rename(id, name);
     return json(res, 200, { ok: true });
   }
-  if (S.isLive(id)) return json(res, 409, { error: 'this session is still working' });
+  if (resting.has(id)) return json(res, 409, { error: 'this session is still working' });
   if (p === '/api/delete') {
     // A session goes together with its side quests, and theirs; a tiny copy
     // goes together with the originals it stands for.
@@ -703,7 +1037,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       for (const [child, parent] of Object.entries(st.parent))
         if (all.includes(parent) && !all.includes(child)) more = !!all.push(child);
     }
-    if (all.some((x) => S.isLive(x)))
+    if (all.some((x) => resting.has(x)))
       return json(res, 409, { error: 'one of its side quests is still working' });
     all.forEach(closeCli);
     all.forEach(remove);
@@ -714,9 +1048,12 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
         delete s.replaced[x];
         delete s.parent[x];
         delete s.marks[x];
-        delete s.cut[x];
       }
     });
+    // its specs are left unheld, and what it was asking for is no longer asked
+    for (const a of asks.filter((a) => all.includes(a.by))) settle(a.id, false);
+    reshape((w) => all.forEach((x) => W.gone(w, x)));
+    for (const part of PARTS) all.forEach((x) => part.gone?.(x, app));
     return json(res, 200, { ok: true });
   }
   json(res, 404, { error: 'not found' });
@@ -734,7 +1071,7 @@ const VENDOR: Record<string, string | undefined> = {
   '/vendor/xterm.css': '@xterm/xterm/css/xterm.css',
   '/vendor/addon-fit.mjs': '@xterm/addon-fit/lib/addon-fit.mjs',
 };
-function serveStatic(res: http.ServerResponse, pathname: string) {
+function serveStatic(res: http.ServerResponse, pathname: string, key = false) {
   const lib = VENDOR[pathname];
   const file = lib
     ? path.join(HERE, '..', 'node_modules', lib)
@@ -746,7 +1083,12 @@ function serveStatic(res: http.ServerResponse, pathname: string) {
       'content-type': MIME[path.extname(file)] || 'application/octet-stream',
       'cache-control': 'no-cache', // a reload always gets the page as it is on disk
     });
-    res.end(data);
+    // opened by the app's own link: the page is handed the word that marks a request as the person's
+    res.end(
+      key && !lib && path.basename(file) === 'index.html'
+        ? data.toString().replace('</head>', `<meta name="lemux-page" content="${PAGE}" /></head>`)
+        : data
+    );
   });
 }
 
@@ -761,7 +1103,12 @@ function trusted(req: http.IncomingMessage): boolean {
 const server = http.createServer((req, res) => {
   const { pathname } = new URL(req.url || '/', 'http://localhost');
   if (!trusted(req)) return void res.writeHead(403).end();
-  if (!pathname.startsWith('/api/')) return serveStatic(res, pathname);
+  if (!pathname.startsWith('/api/'))
+    return serveStatic(
+      res,
+      pathname,
+      onceKeys.delete(new URL(req.url || '/', 'http://localhost').searchParams.get('k') ?? '')
+    );
   api(req, res, pathname).catch((e: unknown) =>
     json(res, 500, { error: e instanceof Error ? e.message : String(e) })
   );
@@ -772,8 +1119,17 @@ const server = http.createServer((req, res) => {
 // `cc` starts it, one per session. It keeps running when the page looks at
 // another session or goes away, and the page comes back to it as it left it.
 // typed: someone wrote in it, so it is theirs to come back to even with nothing said yet
-type Cli = { term: pty.IPty; tail: string; sockets: Set<WebSocket>; cwd: string; typed: boolean };
+type Cli = {
+  term: pty.IPty;
+  tail: string;
+  sockets: Set<WebSocket>;
+  cwd: string;
+  typed: boolean;
+  draft: string; // what is typed and not sent, as near as the keys tell
+};
 const clis = new Map<string, Cli>();
+// their files are being rewritten, or they were merged into another: nothing may be started on them
+const resting = new Set<string>(Object.keys(load().folded));
 const wss = new WebSocketServer({ noServer: true });
 const HELPER = path.join(
   HERE,
@@ -814,8 +1170,12 @@ function hold(pid: number, typed: string) {
 }
 // The CLI's terminal is the page, not the tmux pane the server may have been
 // started from: told of that pane, claude copies through it and writes to it.
-function cliEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env, PATH: CLIP + path.delimiter + (process.env.PATH ?? '') };
+function cliEnv(id: string): NodeJS.ProcessEnv {
+  const env = {
+    ...process.env,
+    ...sessionEnv(id),
+    PATH: [CLIP, BIN, process.env.PATH ?? ''].join(path.delimiter),
+  };
   for (const k of ['TMUX', 'TMUX_PANE', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION'])
     Reflect.deleteProperty(env, k);
   return env;
@@ -824,10 +1184,7 @@ function cliEnv(): NodeJS.ProcessEnv {
 function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
   const ask = q.get('cmd') || '';
   const had = clis.get(id);
-  if (had) {
-    if (ask) had.term.write(ask + '\r');
-    return had;
-  }
+  if (had) return had;
   // a side quest: the parent's whole conversation under a new id, named for its first question
   const fork = isId(q.get('fork')) && fs.existsSync(fileOf(q.get('fork')!)) ? q.get('fork')! : '';
   const how = fs.existsSync(fileOf(id))
@@ -849,21 +1206,23 @@ function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
     }, 1500);
   }
   const term = pty.spawn(
-    S.CLAUDE_BIN,
-    ['--dangerously-skip-permissions', ...how, ...(ask ? [ask] : [])],
+    CLAUDE_BIN,
+    ['--dangerously-skip-permissions', ...TOLD, ...how, ...(ask ? [ask] : [])],
     size
   );
-  const cli: Cli = { term, tail: '', sockets: new Set(), cwd: size.cwd, typed: false };
+  const cli: Cli = { term, tail: '', sockets: new Set(), cwd: size.cwd, typed: false, draft: '' };
   term.onData((d) => {
     cli.tail = (cli.tail + d).slice(-300_000);
     for (const ws of cli.sockets) ws.send(d);
   });
   term.onExit(() => {
     clis.delete(id);
+    tokens.delete(known(id));
     letGo(term.pid);
     for (const ws of cli.sockets) ws.close();
   });
   clis.set(id, cli);
+  reopened(id, cli);
   return cli;
 }
 const closeCli = (id: string) => {
@@ -920,20 +1279,19 @@ server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url || '/', 'http://localhost');
   const q = url.searchParams;
   const id = q.get('id');
-  if (!trusted(req) || url.pathname !== '/api/term' || !isId(id) || S.isLive(id)) return socket.destroy();
+  if (!trusted(req) || url.pathname !== '/api/term' || !isId(id) || resting.has(id)) return socket.destroy();
   const attach = (ws: WebSocket) => {
     try {
       fs.chmodSync(HELPER, 0o755); // node-pty ships it without the execute bit
     } catch {
       /* built from source: no prebuilt helper */
     }
-    save((s) => delete s.cut[id]); // the CLI carries on from the real end of the session
     const size = {
       name: 'xterm-256color',
       cols: Number(q.get('cols')) || 100,
       rows: Number(q.get('rows')) || 30,
       cwd: cwdFor(id, q.get('fork'), q.get('branch')),
-      env: cliEnv(),
+      env: cliEnv(id),
     };
     if (q.get('run') === 'compact') return compactIn(ws, id, size);
     const again = clis.has(id);
@@ -950,6 +1308,7 @@ server.on('upgrade', (req, socket, head) => {
       if (m.d) {
         hold(cli.term.pid, m.d);
         cli.typed ||= typing(m.d);
+        cli.draft = draftAfter(cli.draft, m.d);
         cli.term.write(m.d);
       }
       if (m.r) cli.term.resize(m.r[0], m.r[1]);
@@ -965,16 +1324,17 @@ server.on('upgrade', (req, socket, head) => {
 
 // One server per folder: if this folder's is already up, just show it.
 function show(port: number) {
-  // lemux-app --web: the page opens on the web view instead of the terminal
-  const url = `http://localhost:${port}${process.env.LEMUX_APP_VIEW === 'web' ? '/?view=web' : ''}`;
-  console.log(`lemux-app · ${DIR} → ${url}`);
+  const plain = `http://localhost:${port}/`;
+  const url = `${plain}?k=${keyed()}`;
+  // not opening a browser (a test, a remote machine): the link is said here instead, for whoever started it
+  console.log(`lemux-app · ${DIR} → ${process.env.LEMUX_APP_NO_OPEN ? url : plain}`);
   if (process.env.LEMUX_APP_NO_OPEN) return;
   spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore', detached: true })
     .on('error', () => {})
     .unref();
 }
 function listen(port: number) {
-  const up = () => show(port);
+  const up = () => show((listeningOn = port));
   server.once('error', (e: NodeJS.ErrnoException) => {
     server.off('listening', up); // or it would also fire, with this port, when the next one is taken
     if (e.code !== 'EADDRINUSE') throw e;
@@ -983,12 +1343,76 @@ function listen(port: number) {
       .catch(() => ({ dir: undefined }))
       .then((there) => {
         if (there.dir !== DIR) return listen(port + 1);
-        show(port);
-        process.exit(0);
+        // it is up already: it opens its page itself, with a link only it can make
+        return fetch(`http://127.0.0.1:${port}/api/show`, { method: 'POST', body: '{}' }).then(() =>
+          process.exit(0)
+        );
       })
       .catch(() => process.exit(1));
   });
   server.once('listening', up).listen(port, '127.0.0.1');
 }
+// ---------- the bigger pieces ----------
+// Shared, Merge, Cut and the search bar are files of their own in parts/. Each
+// is handed what it needs of the app, and answers the requests that are its.
+const app = {
+  DIR,
+  HOME,
+  LEMUX_DIR,
+  STORE,
+  TINIFY,
+  BIN,
+  CLAUDE: CLAUDE_BIN,
+  TOLD, // what every CLI is started with: the guide and the lock
+  load,
+  save,
+  shop,
+  reshape,
+  list,
+  meta,
+  fileOf,
+  titleOf,
+  branchOf,
+  cwdFor,
+  branches: () => branchesNow,
+  git,
+  clis,
+  resting,
+  closeCli,
+  cliEnv,
+  broadcast,
+  json,
+  isId,
+  str,
+  remove,
+  rename,
+  replace,
+  artNow,
+  // what a session was asking for is no longer asked
+  unask: (id: string) => asks.filter((a) => a.by === id).forEach((a) => settle(a.id, false)),
+};
+export type App = typeof app;
+type Req = http.IncomingMessage;
+type Res = http.ServerResponse;
+export type Part = {
+  // a GET it answers (true: answered)
+  get?: (p: string, q: URLSearchParams, req: Req, res: Res, app: App) => boolean | Promise<boolean>;
+  // one of the person's gestures, under /api/workshop/: the page's word has been checked already
+  post?: (p: string, b: Record<string, unknown>, req: Req, res: Res, app: App) => boolean | Promise<boolean>;
+  // a word of the session's `workshop` command it answers (undefined: not its word)
+  says?: (
+    me: string,
+    todo: string,
+    said: string,
+    app: App
+  ) => string | undefined | Promise<string | undefined>;
+  // told when a session is deleted or replaced by its tiny copy
+  gone?: (id: string, app: App) => void;
+  replaced?: (was: string, now: string, app: App) => void;
+};
+const PARTS: Part[] = [shared, merge, cut, search];
+
 clipPrograms();
+writeGuide();
+writeLock();
 listen(Number(process.env.PORT || 4400));

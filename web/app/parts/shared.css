@@ -1,0 +1,284 @@
+/* shared */
+/* ---- the folder's artifacts ---- */
+#arts-fold {
+  display: flex;
+  flex: 1;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+#arts-fold::before {
+  content: '▾';
+  width: 12px;
+  text-align: left;
+}
+.shut #arts-fold::before {
+  content: '▸';
+}
+#arts-fold span {
+  margin-left: auto;
+  font: 11px var(--mono);
+}
+#arts-sec.shut h2 {
+  margin-bottom: 0;
+}
+#arts-sec.shut .art {
+  display: none;
+}
+#arts-sec.shut:has(.rel) h2 {
+  color: var(--accent);
+}
+.art {
+  margin: 0 -4px;
+}
+.art li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.art li:hover {
+  background: var(--bg);
+}
+.art li.rel {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.art a.name,
+.art span.name,
+.srow .name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 1px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-decoration: none;
+}
+.art .who {
+  flex: none;
+  max-width: 42%;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 12px var(--body);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-2);
+}
+.art .who:hover {
+  color: var(--ink);
+}
+.art .more {
+  flex: none;
+  padding: 0 2px;
+  color: var(--ink-2);
+}
+.art .more:hover {
+  color: var(--ink);
+}
+.art .who.all {
+  color: var(--accent);
+}
+.art .who.none {
+  color: var(--warn);
+}
+.menu .own {
+  display: flex;
+  align-items: center;
+  padding: 4px 9px;
+  color: var(--ink-2);
+}
+.menu .own span {
+  flex: 1;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- what the open session has: one line, scrolled when it is longer ---- */
+#strip {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 18px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#strip > div {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#strip > div[hidden] {
+  display: none;
+}
+#strip .schip,
+.menu .schip {
+  max-width: 200px;
+}
+a.schip {
+  color: inherit;
+  text-decoration: none;
+}
+a.schip:hover {
+  border-color: var(--accent);
+}
+.schip .t,
+.srow .t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.schip .ic {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+.schip .ic svg {
+  width: 11px;
+  height: 11px;
+}
+.schip.more {
+  color: var(--ink-2);
+}
+.menu .schip {
+  display: flex;
+  max-width: 300px;
+  padding: 4px 8px;
+  border-color: transparent;
+}
+.menu .schip:hover {
+  background: var(--bg);
+}
+
+/* ---- the Shared column ---- */
+.shared {
+  position: relative;
+  min-height: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.shared .rail {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0;
+  writing-mode: vertical-rl;
+  font: 600 11px/1 var(--body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.shared .rail:hover {
+  color: var(--accent);
+}
+.shared .rail b {
+  writing-mode: horizontal-tb;
+  font: 11px var(--mono);
+}
+.shared .panel {
+  display: none;
+  flex-direction: column;
+  width: 230px;
+  height: 100%;
+  padding: 10px 12px;
+  background: var(--panel);
+}
+.shared.open {
+  width: auto;
+}
+.shared.open .rail {
+  display: none;
+}
+.shared.open .panel,
+.shared.peek .panel {
+  display: flex;
+}
+/* opened by something held over it: it lies over the page */
+.shared.peek .panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 20;
+  border-left: 1px solid var(--line);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
+}
+.shared .shut {
+  display: flex;
+  justify-content: space-between;
+  font: 600 11px/1 var(--body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.shared h3 {
+  margin: 14px 0 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.slist {
+  min-height: 0;
+  margin: 0 -4px;
+  overflow: auto;
+}
+.slist > .lab {
+  padding: 0 4px;
+}
+.srow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.srow:hover {
+  background: var(--bg);
+}
+.srow .t {
+  flex: 1;
+}
+.srow .x {
+  padding: 0 4px;
+  color: var(--ink-2);
+  opacity: 0;
+}
+.srow:hover .x,
+.srow .x:focus-visible {
+  opacity: 1;
+}
+.srow .x:hover {
+  color: var(--bad);
+}
+.shared.can::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  z-index: 21;
+  border: 1.5px dashed var(--ink-2);
+  border-radius: 6px;
+  pointer-events: none;
+}
+.shared.peek.can::after {
+  left: auto;
+  width: 224px;
+}
+.shared.over::after {
+  border: 2px solid var(--accent);
+}
+.shared.over .panel {
+  background: var(--accent-soft);
+}

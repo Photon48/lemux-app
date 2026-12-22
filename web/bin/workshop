@@ -1,0 +1,26 @@
+#!/bin/sh
+# workshop — what a Claude Code session inside lemux-app uses to ask the app
+# about the workshop it is in. lemux-app puts this on the PATH of every CLI it
+# starts and tells it where the app is and which session it is. It only asks:
+# the answer, and anything that changes hands, comes from the app.
+#
+#   workshop                    what you hold, can read and own
+#   workshop who <name>         who holds a spec or owns an artifact
+#   workshop take <spec>        ask the person to pass a spec to you
+#   workshop own <artifact>     ask the person to add you as an owner
+if [ -z "${LEMUX_URL:-}" ] || [ -z "${LEMUX_TOKEN:-}" ]; then
+  echo "workshop: this session was not started by lemux-app, so it is not part of a workshop." >&2
+  exit 1
+fi
+case "${1:-status}" in
+  -h|--help|help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+# take and own wait for the person's answer in the app
+out=$(curl -sS --max-time 110 -G "$LEMUX_URL/api/workshop/session" \
+  -H "x-lemux-token: $LEMUX_TOKEN" \
+  --data-urlencode "do=${1:-status}" --data-urlencode "what=${2:-}" 2>&1) || {
+  echo "workshop: lemux-app did not answer ($out). Nothing changed." >&2
+  exit 1
+}
+printf '%s\n' "$out"
+case "$out" in Refused*|Declined*|"No answer"*|"No spec"*|"workshop:"*) exit 1 ;; esac
