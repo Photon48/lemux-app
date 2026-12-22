@@ -681,6 +681,33 @@ try {
   /* a bad stored value just means the defaults */
 }
 
+// Sessions picked in the list to be dragged in together.
+const picks = new Set();
+let pickedLast = '';
+const dragBadge = document.body.appendChild(h('div', { className: 'drag-badge' }));
+const listed = () => [
+  ...new Set([...document.querySelectorAll('#tree .row[data-id]')].map((r) => r.dataset.id)),
+];
+const showPicks = () =>
+  document
+    .querySelectorAll('#tree .row[data-id]')
+    .forEach((r) => r.classList.toggle('sel', picks.has(r.dataset.id)));
+function pick(id, run) {
+  const ids = listed();
+  const [a, b] = [ids.indexOf(pickedLast), ids.indexOf(id)];
+  if (run && a >= 0 && picks.size)
+    for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) picks.add(x);
+  else if (!run && picks.has(id)) picks.delete(id);
+  else picks.add(id);
+  pickedLast = id;
+  showPicks();
+}
+function unpick() {
+  picks.clear();
+  pickedLast = '';
+  showPicks();
+}
+
 function renderList() {
   // a name being typed in a row is not redrawn from under the person
   if (document.activeElement?.matches?.('#tree input')) return;
@@ -688,11 +715,24 @@ function renderList() {
   const live = st.sessions.filter((s) => !s.archived && here(s));
   const old = st.sessions.filter((s) => s.archived && here(s));
   const shown = new Set(live.map((s) => s.id));
-  // any row of a session, on this branch or gone to another, can be dragged onto the conversation
+  // any row of a session, on this branch or gone to another, can be dragged onto the conversation;
+  // shift+click picks a run of rows and cmd/ctrl+click one more, and picked rows are dragged together
   const carry = (el, s) => {
     el.dataset.id = s.id;
     el.draggable = true;
-    el.ondragstart = (e) => e.dataTransfer.setData('application/x-lemux-session', s.id);
+    el.classList.toggle('sel', picks.has(s.id));
+    const openIt = el.onclick;
+    el.onclick = (e) =>
+      e.shiftKey || e.metaKey || e.ctrlKey ? pick(s.id, e.shiftKey) : (unpick(), openIt(e));
+    el.onmousedown = (e) => e.shiftKey && e.preventDefault(); // shift+click is not a text selection
+    el.ondragstart = (e) => {
+      if (!picks.has(s.id)) unpick(); // dragging a row outside the picked ones takes that row alone
+      const ids = picks.size > 1 ? listed().filter((id) => picks.has(id)) : [s.id];
+      e.dataTransfer.setData('application/x-lemux-session', ids.join(','));
+      if (ids.length < 2) return;
+      dragBadge.textContent = `${ids.length} sessions`;
+      e.dataTransfer.setDragImage(dragBadge, 14, 14);
+    };
     return el;
   };
   const row = (s) => {
@@ -1699,8 +1739,9 @@ main.addEventListener(
 main.addEventListener('drop', (e) => {
   e.preventDefault();
   main.classList.remove('dropping');
-  const s = byId(e.dataTransfer.getData('application/x-lemux-session'));
-  if (s) return s.id !== st.cur && void bringIn(s);
+  const ids = e.dataTransfer.getData('application/x-lemux-session').split(',').filter(Boolean);
+  const dropped = ids.map(byId).filter((s) => s && s.id !== st.cur);
+  if (ids.length) return dropped.length > 0 && void bringIn(dropped);
   // entries must be read now: the drop's data is gone once this handler returns
   void attach(
     [...e.dataTransfer.items]
@@ -1710,11 +1751,17 @@ main.addEventListener('drop', (e) => {
 });
 
 // A session dropped here comes in as a snapshot of it, kept for this session only.
-const bringIn = guard(async (s) => {
+// Several dropped together are each brought in, in the order the list has them.
+const bringIn = guard(async (list) => {
   const into = st.cur;
-  toast(`Bringing in “${s.title}”…`);
-  const { file } = await api('/api/snapshot', { id: into, of: s.id });
-  if (into === st.cur) refer(s, file);
+  toast(list.length > 1 ? `Bringing in ${list.length} sessions…` : `Bringing in “${list[0].title}”…`, 60000);
+  const made = await Promise.allSettled(list.map((s) => api('/api/snapshot', { id: into, of: s.id })));
+  unpick();
+  const failed = made.find((m) => m.status === 'rejected');
+  if (into === st.cur)
+    for (const [n, m] of made.entries()) if (m.status === 'fulfilled') refer(list[n], m.value.file);
+  if (failed) throw failed.reason;
+  $('#toast').classList.remove('on');
 });
 
 // ---------- live ----------
