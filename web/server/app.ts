@@ -22,7 +22,7 @@ import * as L from './lock.js';
 import { lastEdited, type Last } from './lastedited.js';
 import { shared } from './parts/shared.js';
 import { merge, mergeNow, draftAfter, reopened } from './parts/merge.js';
-import { cut } from './parts/cut.js';
+import { cut, closed } from './parts/cut.js';
 import { firstPrompt } from './parts/cut-transcript.js';
 import { search } from './parts/search.js';
 
@@ -493,8 +493,19 @@ type Meta = {
   open: boolean; // the last thing said is not the end of a turn: cc was, or is, at work
   born: string; // the folder the session started in
   cwd: string; // the folder it last worked in
+  long: boolean; // its conversation has grown to where it is worth shortening
 };
 const metas = new Map<string, Meta>();
+// How full the conversation was at its last request, as the transcript records it. Past LONG
+// the page reminds the person that it can be compacted or cut. (A compacted copy starts at nought.)
+const LONG = 100_000;
+function fullness(text: string): number {
+  const at = text.lastIndexOf('"cache_read_input_tokens"');
+  if (at < 0) return 0;
+  const near = text.slice(Math.max(0, at - 150), at + 60);
+  const n = (k: string) => Number(new RegExp(`"${k}":(\\d+)`).exec(near)?.[1] ?? 0);
+  return n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens');
+}
 
 // A session's name: the one the person gave it, else the one Claude Code gave
 // it, else the opening of its first prompt. Null when nothing was ever said.
@@ -541,6 +552,7 @@ function meta(id: string): Meta | null {
     open: end.open,
     born,
     cwd,
+    long: fullness(text) > LONG,
   };
   metas.set(id, m);
   return m;
@@ -594,6 +606,7 @@ function list() {
           mtime: m.at,
           state: atWork(m) ? 'busy' : 'idle',
           archived: st.archived.includes(id),
+          ...(m.long ? { long: true } : {}),
           live: clis.has(id), // its CLI is open here
           file: fileOf(id),
           branch: on.name,
@@ -1025,6 +1038,25 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     return json(res, 200, { ok: true });
   }
   if (resting.has(id)) return json(res, 409, { error: 'this session is still working' });
+  if (p === '/api/uncompact') {
+    // Compacting taken back: the tiny copy goes to the Trash and the session it took the place
+    // of is in the list again, with what the copy held, read and owned.
+    const was = Object.entries(load().replaced).find(([, copy]) => copy === id)?.[0];
+    if (!was || !fs.existsSync(fileOf(was))) return json(res, 404, { error: 'the original is gone' });
+    await closed(id, app); // or its cli would write the copy's file back
+    save((s) => {
+      Reflect.deleteProperty(s.replaced, was);
+      Reflect.deleteProperty(s.parent, id);
+      Reflect.deleteProperty(s.marks, id);
+      s.archived = s.archived.filter((x) => x !== id);
+    });
+    reshape((w) => W.replaced(w, id, was));
+    for (const part of PARTS) part.replaced?.(id, was, app);
+    for (const a of asks) if (a.by === id) a.by = was;
+    if (fs.existsSync(snapsOf(id))) fs.renameSync(snapsOf(id), snapsOf(was));
+    remove(id);
+    return json(res, 200, { id: was });
+  }
   if (p === '/api/delete') {
     // A session goes together with its side quests, and theirs; a tiny copy
     // goes together with the originals it stands for.

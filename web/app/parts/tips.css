@@ -1,0 +1,46 @@
+/* tips: one line above the terminal */
+.nudge-line {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.nudge-line .dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.nudge-line .says {
+  flex: 1;
+  min-width: 0;
+}
+.nudge-line button {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.nudge-line .do {
+  background: var(--accent);
+  color: var(--panel);
+  font-weight: 600;
+}
+.nudge-line .x {
+  color: var(--ink-2);
+}
+.nudge-line .x:hover {
+  color: var(--ink);
+}
+/* the session is long: its Compact button says so */
+#compact.nudge {
+  border-color: var(--accent);
+  color: var(--accent);
+}

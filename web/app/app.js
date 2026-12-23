@@ -34,9 +34,19 @@ async function api(path, body, signal) {
 let toastTimer;
 function toast(text, ms = 2200) {
   $('#toast').textContent = text;
+  $('#toast').classList.remove('ask');
   $('#toast').classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $('#toast').classList.remove('on'), ms);
+}
+// said at the bottom with one thing to press, for a few seconds: a way back from what was just done
+function undoable(text, label, run, ms = 10_000) {
+  const t = $('#toast');
+  const off = () => t.classList.remove('on', 'ask');
+  t.replaceChildren(text, h('button', { textContent: label, onclick: () => (off(), run()) }));
+  t.classList.add('on', 'ask');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(off, ms);
 }
 // an action the person started: whatever goes wrong is said, not thrown away
 const guard =
@@ -1446,6 +1456,19 @@ const compact = guard(async (id) => {
     $('#term').hidden = true;
     // a tiny copy takes the place of its original
     void loadList().then(() => {
+      // for a few seconds it can be taken back: the copy is thrown away and the original returns
+      if (copy)
+        undoable(
+          'Compacted.',
+          'Undo',
+          guard(async () => {
+            const back = await api('/api/uncompact', { id: copy });
+            await loadList();
+            if (st.cur !== copy) return;
+            st.cur = '';
+            return open(back.id);
+          })
+        );
       if (id !== st.cur) return;
       st.cur = '';
       return open(copy || id, st.fork);
@@ -1535,7 +1558,7 @@ function sessionMenu(s, e) {
           ],
         ]
       : []),
-    ['Compact', (btn) => sure(btn, 'Compact: are you sure?', () => void compact(s.id))],
+    ['Compact', () => askCompact(s.id)],
     [s.archived ? 'Unarchive' : 'Archive', () => void act('/api/archive', { ids: [s.id], on: !s.archived })],
     [
       'Delete',
@@ -1551,7 +1574,16 @@ function sessionMenu(s, e) {
 }
 
 $('#new').onclick = () => fresh();
-$('#compact').onclick = (e) => sure(e.currentTarget, 'Are you sure?', () => void compact(st.cur));
+// Compacting is asked about first, in words: what it does to the session and what it keeps.
+function askCompact(id) {
+  confirmed(
+    `Compact “${nameOf(id)}”?`,
+    'A shorter copy takes its place. Everything you and cc said stays, word for word; the tool calls and file reads are dropped, so cc has more room to work. It keeps its name, specs and artifacts, and the full original stays on disk.',
+    'Compact',
+    () => void compact(id)
+  );
+}
+$('#compact').onclick = () => askCompact(st.cur);
 $('#term-x').onclick = () => closeTerminal();
 $('#arch-toggle').onclick = () => {
   showOld = !showOld;
@@ -1721,7 +1753,7 @@ window.lemux = {
   on: (what, fn) => (heard[what] ??= []).push(fn),
   emit: (what, ...a) => (heard[what] ?? []).forEach((fn) => fn(...a)),
 };
-for (const part of ['shared', 'merge', 'cut', 'search']) {
+for (const part of ['shared', 'merge', 'cut', 'search', 'tips']) {
   document.head.append(h('link', { rel: 'stylesheet', href: `/parts/${part}.css` }));
   await import(`/parts/${part}.js`);
 }

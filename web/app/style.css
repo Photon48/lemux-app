@@ -669,6 +669,20 @@ summary {
 .toast.on {
   opacity: 1;
 }
+.toast.ask {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 14px;
+  pointer-events: auto;
+}
+.toast.ask button {
+  padding: 2px 10px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font-weight: 600;
+}
 @media (max-width: 800px) {
   .app {
     grid-template-columns: minmax(0, 1fr) auto;
