@@ -1,11 +1,11 @@
-// tips: one line above the terminal that says, at the moment it is useful, what the person can
+// nudges: one line above the terminal that says, at the moment it is useful, what the person can
 // do here: shorten a long session, merge a side quest back, share an artifact.
 // One at a time, each with a way to say "I know". Told three times about one kind of thing, the
 // person is taken to know it, and that kind is not said again.
 const L = window.lemux;
 const { h, $, st, byId, nameOf } = L;
 
-const KEY = 'lemux-tips';
+const KEY = 'lemux-nudges';
 const ENOUGH = 3;
 const known = () => JSON.parse(localStorage.getItem(KEY) || '{}');
 const closed = (kind, about) => {
@@ -22,7 +22,7 @@ function close(kind, about) {
 const said = (s) => !!s.file; // something has been said in it: it has a transcript
 // each: when it applies to the open session, what it is about (so that "I know" is about that
 // one thing), what it says, and a button if there is one thing to press
-const TIPS = [
+const NUDGES = [
   {
     kind: 'compact',
     about: (s) => said(s) && s.long && s.id,
@@ -64,7 +64,7 @@ function render() {
   // the Compact button itself says so too, for as long as the session is long
   $('#compact')?.classList.toggle('nudge', !!s?.long);
   let tip, about;
-  for (const t of s ? TIPS : []) {
+  for (const t of s ? NUDGES : []) {
     about = t.about(s);
     if (about && !closed(t.kind, about)) {
       tip = t;
