@@ -17,7 +17,7 @@ export type Group = {
   held: boolean;
 };
 export const GROUPS: readonly Group[] = [
-  { key: 'wip', name: 'WIP', folder: 'WIP_specs', held: true },
+  { key: 'wip', name: 'Draft', folder: 'WIP_specs', held: true },
   { key: 'todo', name: 'To do', folder: 'todo_specs', held: false },
   { key: 'doing', name: 'In progress', folder: 'in_progress_specs', held: true },
   { key: 'staging', name: 'Staging', folder: 'staging_specs', held: true },

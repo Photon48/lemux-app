@@ -1349,3 +1349,20 @@ span.schip .name {
 .asks .card {
   border-color: var(--warn);
 }
+
+/* a spec's status, as a list to pick another from */
+select.status {
+  flex: none;
+  max-width: 108px;
+  padding: 0 2px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font: 11px var(--body);
+  cursor: pointer;
+}
+select.status:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+}

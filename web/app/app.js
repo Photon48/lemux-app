@@ -437,9 +437,23 @@ const nameOf = (id) =>
   byId(id)?.title || (id !== st.cur ? 'a session that is gone' : st.fork ? 'new side quest' : 'new session');
 const quoted = (id) => `"${nameOf(id)}"`; // in a question, as the server words them
 const canRead = (s, id) => !groupOf(s).held || s.holder === id || s.readers.includes(id);
-const percent = (s) => s.progress != null && h('span', { className: 'pct', textContent: `${s.progress}%` });
+// how far along: what the file says, else what its status says (not started, or all done)
+const sofar = (s) => s.progress ?? { todo: 0, done: 100 }[s.group];
+const percent = (s) => sofar(s) != null && h('span', { className: 'pct', textContent: `${sofar(s)}%` });
 const progress = (s) =>
-  s.progress != null && h('span', { className: 'bar' }, h('i', { style: `width:${s.progress}%` }));
+  sofar(s) != null && h('span', { className: 'bar' }, h('i', { style: `width:${sofar(s)}%` }));
+// its status, as a list to pick another from: picking one moves the spec's file to that folder
+const statusPick = (s) =>
+  h(
+    'select',
+    {
+      className: 'status',
+      title: 'Status',
+      onclick: (e) => e.stopPropagation(),
+      onchange: (e) => void moveTo(s.name, e.target.value),
+    },
+    st.shop.groups.map((g) => h('option', { value: g.key, textContent: g.name, selected: g.key === s.group }))
+  );
 
 // drawn again only when what it says has changed: no blink, and no button gone from under a click
 const drawn = new Map();
@@ -506,20 +520,22 @@ const specRow = (s) =>
       { className: 'spec', onclick: () => openSpec(s.name) },
       h('span', { className: 'name', textContent: s.name, title: s.name }),
       percent(s),
-      groupOf(s).held &&
-        h(
-          'span',
-          { className: 'under' },
+      h(
+        'span',
+        { className: 'under' },
+        statusPick(s),
+        groupOf(s).held &&
           h('span', {
             className: 'who' + (s.holder ? '' : ' none'),
-            textContent: s.holder ? nameOf(s.holder) : 'unheld',
+            textContent: s.holder ? nameOf(s.holder) : 'no session',
           }),
-          // nobody holds it: the session that last edited it, as a hint for who to hand it to
+        // nobody holds it: the session that last edited it, as a hint for who to hand it to
+        groupOf(s).held &&
           !s.holder &&
-            byId(s.last) &&
-            h('span', { className: 'who last', textContent: `last edited by ${nameOf(s.last)}` }),
-          progress(s)
-        )
+          byId(s.last) &&
+          h('span', { className: 'who last', textContent: `last edited by ${nameOf(s.last)}` }),
+        progress(s)
+      )
     ),
     s
   );
@@ -622,14 +638,15 @@ function renderViewer() {
       percent(s),
       h('button', { className: 'act', textContent: 'Close', onclick: closeSpec })
     ),
+    h('div', { className: 'strip' }, h('span', { className: 'lab', textContent: 'Status' }), statusPick(s)),
     g.held &&
       h(
         'div',
         { className: 'strip' },
-        h('span', { className: 'lab', textContent: 'Holder' }),
+        h('span', { className: 'lab', textContent: 'Session' }),
         h('span', {
           className: 'schip' + (s.holder ? '' : ' none'),
-          textContent: s.holder ? nameOf(s.holder) : 'unheld',
+          textContent: s.holder ? nameOf(s.holder) : 'no session',
         }),
         h('span', { className: 'lab', textContent: 'Readers' }),
         s.readers.map((id) =>
