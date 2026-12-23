@@ -1,5 +1,5 @@
 // tips: one line above the terminal that says, at the moment it is useful, what the person can
-// do here: shorten a long session, merge a side quest back, share an artifact, hand a spec over.
+// do here: shorten a long session, merge a side quest back, share an artifact.
 // One at a time, each with a way to say "I know". Told three times about one kind of thing, the
 // person is taken to know it, and that kind is not said again.
 const L = window.lemux;
@@ -19,26 +19,25 @@ function close(kind, about) {
   render();
 }
 
-const held = (spec) => st.shop.groups.find((g) => g.key === spec.group)?.held;
-const quiet = (s) => s.state === 'idle' && !!s.file;
+const said = (s) => !!s.file; // something has been said in it: it has a transcript
 // each: when it applies to the open session, what it is about (so that "I know" is about that
 // one thing), what it says, and a button if there is one thing to press
 const TIPS = [
   {
     kind: 'compact',
-    about: (s) => quiet(s) && s.long && s.id,
+    about: (s) => said(s) && s.long && s.id,
     says: () => 'This session is getting long. Compact keeps what matters and shortens the rest.',
     act: ['Compact', () => $('#compact').click()],
   },
   {
     kind: 'cut',
-    about: (s) => quiet(s) && s.long && closed('compact', s.id) && s.id,
+    about: (s) => said(s) && s.long && closed('compact', s.id) && s.id,
     says: () =>
       'Did the topic change along the way? Highlight where it changed and choose Cut here: the rest becomes its own session.',
   },
   {
     kind: 'merge',
-    about: (s) => quiet(s) && byId(s.parent) && s.id,
+    about: (s) => said(s) && byId(s.parent) && s.id,
     says: (s) =>
       `Done with this side quest? Drag it onto “${nameOf(s.parent)}” to merge what it found back in.`,
   },
@@ -49,11 +48,6 @@ const TIPS = [
       (st.shop.artifacts ?? []).find((a) => !a.shared && a.owners.includes(s.id))?.key,
     says: (s, key) =>
       `Only this session can use “${st.shop.artifacts.find((a) => a.key === key).title}”. Drag it to Shared, or use its ⋯, to give it to every session.`,
-  },
-  {
-    kind: 'pass',
-    about: () => st.shop.specs.find((x) => held(x) && !x.holder)?.name,
-    says: (s, name) => `No session has ${name} yet. Drag it onto a session to hand it over.`,
   },
   {
     kind: 'ask',
