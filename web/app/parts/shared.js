@@ -64,14 +64,12 @@ const link = (a, className, ...kids) =>
     { className, title: a.title, ...(a.url ? { href: a.url, target: '_blank', rel: 'noopener' } : {}) },
     kids
   );
-// What can be done with an artifact, said in words: sharing it with every session is the first
-// thing there, so that it does not take knowing about the drag onto Shared to find it. Then
-// everyone who owns it. An owner is added and never taken off: some session has to own it.
+// What can be done with an artifact: share it with every session, or stop. Actions only; who
+// owns it is on its row.
 const artMenu = (a) => [
   a.shared
     ? ['Stop sharing', () => change('share', { artifact: a.key, on: false })]
     : ['Share with every session', () => change('share', { artifact: a.key, on: true })],
-  ...a.owners.map((id) => h('div', { className: 'own' }, h('span', { textContent: nameOf(id) }))),
 ];
 const openMenu = (a) => (e) => {
   e.preventDefault();
@@ -98,7 +96,12 @@ function artRow(a) {
     { oncontextmenu: openMenu(a) },
     link(a, 'name', icon(a), h('span', { className: 't', textContent: a.title })),
     owners(a),
-    h('button', { className: 'more', textContent: '⋯', title: 'Share, owners', onclick: openMenu(a) })
+    h('button', {
+      className: 'more',
+      textContent: '⋯',
+      title: a.shared ? 'Stop sharing' : 'Share',
+      onclick: openMenu(a),
+    })
   );
   li.dataset.art = a.key;
   li.firstChild.draggable = false; // the row is dragged, not the link in it

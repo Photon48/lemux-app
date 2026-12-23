@@ -90,20 +90,6 @@
 .art .who.none {
   color: var(--warn);
 }
-.menu .own {
-  display: flex;
-  align-items: center;
-  padding: 4px 9px;
-  color: var(--ink-2);
-}
-.menu .own span {
-  flex: 1;
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ---- what the open session has: one line, scrolled when it is longer ---- */
 #strip {
   flex: none;
