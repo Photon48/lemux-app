@@ -1067,10 +1067,18 @@ button.link {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.under:empty {
+  display: none;
+}
+#specs {
+  overflow-x: hidden;
 }
 .under .who {
   flex: none;
-  max-width: 65%;
+  max-width: 45%;
   padding: 0;
   font: 11.5px/1.5 var(--body);
   letter-spacing: 0;
@@ -1086,7 +1094,7 @@ button.link {
 .bar {
   flex: 1;
   min-width: 40px;
-  height: 4px;
+  height: 5px;
   border-radius: 2px;
   background: var(--line);
   overflow: hidden;

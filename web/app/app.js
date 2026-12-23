@@ -520,20 +520,11 @@ const specRow = (s) =>
       { className: 'spec', onclick: () => openSpec(s.name) },
       h('span', { className: 'name', textContent: s.name, title: s.name }),
       percent(s),
+      // under the name: the session that has it, if one does, and how far along it is
       h(
         'span',
         { className: 'under' },
-        statusPick(s),
-        groupOf(s).held &&
-          h('span', {
-            className: 'who' + (s.holder ? '' : ' none'),
-            textContent: s.holder ? nameOf(s.holder) : 'no session',
-          }),
-        // nobody holds it: the session that last edited it, as a hint for who to hand it to
-        groupOf(s).held &&
-          !s.holder &&
-          byId(s.last) &&
-          h('span', { className: 'who last', textContent: `last edited by ${nameOf(s.last)}` }),
+        s.holder && h('span', { className: 'who', textContent: nameOf(s.holder) }),
         progress(s)
       )
     ),
@@ -648,6 +639,10 @@ function renderViewer() {
           className: 'schip' + (s.holder ? '' : ' none'),
           textContent: s.holder ? nameOf(s.holder) : 'no session',
         }),
+        // nobody has it: the session that last edited it, as a hint for who to hand it to
+        !s.holder &&
+          byId(s.last) &&
+          h('span', { className: 'lab', textContent: `last edited by ${nameOf(s.last)}` }),
         h('span', { className: 'lab', textContent: 'Readers' }),
         s.readers.map((id) =>
           h(
