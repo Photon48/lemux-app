@@ -148,7 +148,7 @@ document.addEventListener('dragend', () => ($('#menu').hidden = true));
 const bring = (file) => (st.cur ? L.insertPath(file) : L.toast('Open a session first'));
 
 // ---------- the Shared column ----------
-let open = L.foldOf('shared') === true;
+let open = L.foldOf('shared') !== false; // open unless the person shut it
 function show(on, keep = false) {
   open = on;
   if (keep) L.keepFold('shared', on);
