@@ -167,6 +167,8 @@ const panel = h(
     'Shared',
     h('span', { textContent: '▸' })
   ),
+  // the project's specs are here too: they are there whichever session is open
+  $('#specs-sec'),
   h('h3', { textContent: 'Files' }),
   fileList,
   h('h3', { textContent: 'Artifacts' }),
@@ -290,7 +292,7 @@ function render() {
   draw($('#strip-files'), own, () => chips('Files', own, fileChip));
   draw($('#strip-arts'), mine, () => chips('Artifacts', mine, artChip));
 
-  const n = files.length + shared.length;
+  const n = st.shop.specs.length + files.length + shared.length;
   draw(rail, n, () => [h('span', { textContent: 'Shared' }), n > 0 && h('b', { textContent: n })]);
   draw(fileList, files, () => (files.length ? files.map(sharedFile) : [lab('none')]));
   draw(artList, shared, () => (shared.length ? shared.map(sharedArt) : [lab('none')]));

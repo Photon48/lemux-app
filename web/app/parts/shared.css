@@ -191,10 +191,28 @@ a.schip:hover {
 .shared .panel {
   display: none;
   flex-direction: column;
-  width: 230px;
+  width: 270px;
   height: 100%;
   padding: 10px 12px;
+  overflow-y: auto;
   background: var(--panel);
+}
+/* the specs, moved here from the left bar: one more list of the panel, scrolled with it */
+.shared #specs-sec {
+  flex: none;
+  margin-top: 14px;
+  padding: 0;
+  border: 0;
+}
+.shared #specs-sec h2 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.shared #specs {
+  overflow: visible;
 }
 .shared.open {
   width: auto;
