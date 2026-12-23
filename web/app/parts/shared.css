@@ -200,16 +200,36 @@ a.schip:hover {
 /* the specs, moved here from the left bar: one more list of the panel, scrolled with it */
 .shared #specs-sec {
   flex: none;
-  margin-top: 14px;
+  margin-top: 10px;
   padding: 0;
   border: 0;
 }
 .shared #specs-sec h2 {
-  margin: 0 0 4px;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
+  display: none; /* the panel's own first line says Specs */
+}
+/* what is shared with every session: its own part, set off from the specs above it */
+.shared .shead {
+  margin: 18px -12px 0;
+  padding: 14px 12px 0;
+  border-top: 1px solid var(--line);
+  font: 600 11px/1 var(--body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.shared .sempty {
+  margin: 10px 0 0;
+  padding: 14px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--ink-2);
+  font: 12.5px/1.45 var(--body);
+  text-align: center;
+}
+.shared.over .sempty,
+.shared.can .sempty {
+  border-color: var(--accent);
+  color: var(--ink);
 }
 .shared #specs {
   overflow: visible;

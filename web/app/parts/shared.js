@@ -158,20 +158,28 @@ const rail = h('button', {
   onclick: () => show(true, true),
 });
 const [fileList, artList] = [h('div', { className: 'slist' }), h('div', { className: 'slist' })];
+// Two parts, one under the other: the project's specs, which are there whichever session is
+// open, and what is shared with every session. With nothing shared yet, that part says how to.
+const [filesHead, artsHead] = [h('h3', { textContent: 'Files' }), h('h3', { textContent: 'Artifacts' })];
+const nothingYet = h('p', {
+  className: 'sempty',
+  textContent: 'Drag files and artifacts here to share them with every session.',
+});
 const panel = h(
   'div',
   { className: 'panel' },
   h(
     'button',
     { className: 'shut', onclick: () => show(false, true) },
-    'Shared',
+    'Specs',
     h('span', { textContent: '▸' })
   ),
-  // the project's specs are here too: they are there whichever session is open
   $('#specs-sec'),
-  h('h3', { textContent: 'Files' }),
+  h('div', { className: 'shead', textContent: 'Shared' }),
+  nothingYet,
+  filesHead,
   fileList,
-  h('h3', { textContent: 'Artifacts' }),
+  artsHead,
   artList
 );
 col.append(rail, panel);
@@ -293,9 +301,12 @@ function render() {
   draw($('#strip-arts'), mine, () => chips('Artifacts', mine, artChip));
 
   const n = st.shop.specs.length + files.length + shared.length;
-  draw(rail, n, () => [h('span', { textContent: 'Shared' }), n > 0 && h('b', { textContent: n })]);
-  draw(fileList, files, () => (files.length ? files.map(sharedFile) : [lab('none')]));
-  draw(artList, shared, () => (shared.length ? shared.map(sharedArt) : [lab('none')]));
+  draw(rail, n, () => [h('span', { textContent: 'Specs · Shared' }), n > 0 && h('b', { textContent: n })]);
+  nothingYet.hidden = files.length + shared.length > 0;
+  filesHead.hidden = fileList.hidden = !files.length;
+  artsHead.hidden = artList.hidden = !shared.length;
+  draw(fileList, files, () => files.map(sharedFile));
+  draw(artList, shared, () => shared.map(sharedArt));
   L.lightHeld();
 }
 let asked = 0;
