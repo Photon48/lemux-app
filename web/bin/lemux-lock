@@ -2,9 +2,19 @@
 # lemux-lock — runs before a tool call of a CLI that lemux-app started, and asks
 # the app whether this session may make it. If the app cannot be asked, the
 # call is refused: a lock that opens when it breaks is no lock.
+#
+# It also runs when a prompt is sent and when a turn ends, so that the app can
+# tell the session what changed for it and close what it had open. Those two
+# refuse nothing: if the app cannot be asked, the session goes on.
 input=$(cat)
 [ -n "${LEMUX_URL:-}" ] && [ -n "${LEMUX_TOKEN:-}" ] || exit 0
+quiet=
+case "$input" in
+  *'"hook_event_name":"UserPromptSubmit"'*|*'"hook_event_name": "UserPromptSubmit"'*) quiet=1 ;;
+  *'"hook_event_name":"Stop"'*|*'"hook_event_name": "Stop"'*) quiet=1 ;;
+esac
 deny() {
+  [ -z "$quiet" ] || exit 0
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$1"
   exit 0
 }

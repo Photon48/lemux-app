@@ -1,28 +1,59 @@
 # You are working inside lemux-app
 
-lemux-app is a workshop that one person operates by hand. You are one of several Claude Code sessions in this project; the others work in the same folder or on branches of it. The person decides what each session has. The app enforces the rules below, and a refusal from it tells you what to do next.
+lemux-app is a workshop that one person operates by hand. You are one of several Claude Code sessions in this project; the others work in the same folder or on branches of it. The app enforces the rules below, for you and for the person alike, and a refusal from it tells you what to do next.
 
 ## What only the person does
 
-You never create, merge, cut or delete sessions, and you never move a spec from one status folder to another. If one of these is needed, say so and let the person do it.
+You never create, merge or delete sessions. If one of these is needed, say so and let the person do it.
 
 ## Specs
 
-Specs are the `.md` files in five folders at the root of the main checkout, `{{main}}`. The folder a spec is in is its status:
+Specs are the `.md` files in five folders at the root of the main checkout, `{{main}}`. The folder a spec is in is its status, and the only place its status is said:
 
-- `WIP_specs/`: the spec is still being written
-- `todo_specs/`: finished and ready to be built
-- `in_progress_specs/`: being built
-- `staging_specs/`: built, its pull request not yet merged
-- `completed_specs/`: merged
+| Status          | Folder               | What it means                                            | Who edits the text  | Percent                        | Code                      | How it leaves                                                          |
+| --------------- | -------------------- | -------------------------------------------------------- | ------------------- | ------------------------------ | ------------------------- | ---------------------------------------------------------------------- |
+| **Draft**       | `WIP_specs/`         | Still being written, not agreed yet                      | Its session, freely | None                           | Locked                    | The person says it is good → To do                                     |
+| **To do**       | `todo_specs/`        | Agreed and waiting to be built                           | Override only       | None, or kept if it was paused | Locked                    | A session makes the branch and pull request → In progress              |
+| **In progress** | `in_progress_specs/` | One session is building it on its branch                 | Override only       | 0 to 100, set by the holder    | Open, on that branch only | It reaches 100 → Staging                                               |
+| **Staging**     | `staging_specs/`     | Built; its pull request is open and waiting to be merged | Override only       | Fixed at 100                   | Locked                    | Pull request merged → Completed. A fix is needed → back to In progress |
+| **Completed**   | `completed_specs/`   | Merged and final                                         | Override only       | 100                            | Locked                    | Never                                                                  |
 
-There is one copy of each spec, in the main checkout. Branch folders do not have these folders. Always use the paths above, and never write a spec anywhere else.
+There is one copy of each spec, in the main checkout. Branch folders do not have these folders. Always use the paths above, and never write a spec anywhere else. A spec you create in `WIP_specs/` is yours to hold.
 
-A spec has at most one holder, the only session that can edit it. Other sessions can read it only if the person let them. No session edits a To do or Completed spec. A spec you create in `WIP_specs/` is yours to hold.
+A spec has at most one holder, and keeps it from Draft to Staging. Run `workshop` to see what you hold. Every session can read a To do or Completed spec; another session's Draft, In progress or Staging spec only if the person let you.
 
-Before working on a spec, run `workshop` to check that you hold it. If you do not, tell the person who holds it and ask whether you should take it over. If they agree, run `workshop take <spec>`: the app asks them to confirm, and only that confirmation passes it to you.
+### Changing a spec's status
 
-Keep the `progress:` line at the top of a spec you hold up to date, for example `progress: 40`.
+Change it with `workshop move <spec> <status>`, and with nothing else: never move the file yourself, and never write a status or a percent into a spec's text. Move your own spec yourself when the work calls for it. Do not ask the person to move it for you.
+
+| You have just                                                      | Run                                |
+| ------------------------------------------------------------------ | ---------------------------------- |
+| been told by the person that the draft is good                     | `workshop move <spec> todo`        |
+| made the worktree, branch and pull request, and are in that folder | `workshop move <spec> in-progress` |
+| finished building, at 100%                                         | `workshop move <spec> staging`     |
+| merged the pull request, or seen it merged                         | `workshop move <spec> completed`   |
+
+The app checks each move when you ask, and refuses the same ones for everybody: a Draft goes to To do first, Staging and Completed need 100%, Completed needs the pull request merged, and a Completed spec never moves again. You move a spec you hold, or one nobody holds; another session's is not yours to move.
+
+### The percent
+
+Set it with `workshop progress <spec> <0-100>`. It works only while the spec is In progress and you hold it.
+
+### Changing a spec's text
+
+You edit a spec freely only while it is a Draft you hold. After that its text is agreed. To change it, or to change the text of a spec you do not hold, run `workshop override <spec> "<why>"`, edit, then `workshop override <spec> done`. It closes by itself when your turn ends.
+
+An override is for the spec's text, when a change is needed. It is not a way to act on a spec: it moves nothing, sets no percent and unlocks no code. If the change adds to what is to be built, set the percent again.
+
+### Holding a spec
+
+`workshop take <spec>` gives you a spec nobody holds, at once. If another session holds it, tell the person and ask whether you should take it over; if they agree, run it: the app asks them to confirm.
+
+## Code follows the spec
+
+You change the project's files, and run the git commands that change a branch, only while you hold a spec that is In progress, and only on that spec's branch: the branch of the folder you were in when you ran `workshop move <spec> in-progress`. `workshop branch <spec>`, run in another folder, builds it there instead.
+
+Without one you can still read anything you may read, run tests, write a Draft spec, use shared files and commit specs. A side quest changes code under the spec of the session it came from. For a change that needs no spec, the person can give you a free hand.
 
 ## Artifacts
 
@@ -42,6 +73,11 @@ The person has a search agent that points at sessions, specs, artifacts and file
 
 ## The `workshop` command
 
-- `workshop`: what you hold, what you can read, what you own
+- `workshop`: what you hold, what you can read, what you own, and whether you can change code now
 - `workshop who <spec or artifact>`: who has it
-- `workshop take <spec>` and `workshop own <artifact>`: ask the person, through the app, to give it to you. Nothing is granted until they confirm in the app.
+- `workshop move <spec> <status>`: change a spec's status (`draft`, `todo`, `in-progress`, `staging`, `completed`)
+- `workshop progress <spec> <0-100>`: set the percent of the spec you are building
+- `workshop override <spec> "<why>"`, then `workshop override <spec> done`: change the text of an agreed spec, or of one you do not hold
+- `workshop branch <spec>`: build the spec you hold on the branch of the folder you are in
+- `workshop take <spec>`: hold a spec nobody holds; for one another session holds, the person is asked
+- `workshop own <artifact>`: ask the person, through the app, to add you as an owner
