@@ -1513,7 +1513,7 @@ async function showCli(id) {
 // The words side quests started from, lit in the terminal. The CLI redraws
 // its screen as it pleases, so they are looked for again each time it goes quiet.
 function lightCli() {
-  for (const old of document.querySelectorAll('#cli-body > .cli-pill')) old.remove();
+  for (const old of document.querySelectorAll('#cli-body > .cli-pill, #cli-body .chat-link')) old.remove();
   const screen = $('#cli-body .xterm-screen');
   if (!cli?.x || !screen) return;
   for (const d of cli.marks) d.dispose();
@@ -1541,15 +1541,22 @@ function lightCli() {
       const b = Math.min(m.index + m[0].length, stop);
       while (a < b && text[a] === ' ') a++; // not the indent of a wrapped line
       if (a >= b) return;
-      const lit = mark(y, a - at, b - a, look);
-      if (onWords)
-        lit?.onRender((el) => {
-          el.classList.add('chat-link');
-          el.title = title;
-          el.onmousedown = (e) => e.stopPropagation(); // the CLI is not clicked as well
-          el.onclick = run;
-        });
+      mark(y, a - at, b - a, look);
       if (first < 0) first = y;
+      const row = y - buf.viewportY;
+      if (!onWords || row < 0 || row >= x.rows) return;
+      // a place to click, over the words; if the CLI has drawn something else there since, it does nothing
+      const words = text.slice(a, b);
+      const there = () => onScreen(x)[row]?.slice(a - at, b - at) === words;
+      const spot = h('span', { className: 'chat-link', title, onclick: () => there() && run() });
+      spot.onmousedown = (e) => there() && e.stopPropagation(); // the CLI is not clicked as well
+      Object.assign(spot.style, {
+        left: `${((a - at) * 100) / x.cols}%`,
+        top: `${(row * 100) / x.rows}%`,
+        width: `${((b - a) * 100) / x.cols}%`,
+        height: `${100 / x.rows}%`,
+      });
+      screen.append(spot);
     });
     // The way into the side quest (or back) sits in the margin beside the line the
     // words start on, so it never covers what the CLI wrote; it opens out on hover.

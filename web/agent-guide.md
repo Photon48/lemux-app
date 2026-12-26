@@ -57,7 +57,7 @@ Without one you can still read anything you may read, run tests, write a Draft s
 
 ## Widgets
 
-The person has a widget bar beside this terminal. To explain or diagram something for them, make a widget, not an artifact. Make one only when something to look at or move explains it better than a few sentences. First run `workshop widget "<title>"`, as a step of its own: the person sees it being made, and you are told where and how to write it. To change a widget, use its title again; do that rather than add a near copy. Use an artifact only when the person asks for one, or the page must be shared or kept outside this session.
+The person has a widget bar beside this terminal. To explain or diagram something for them, make a widget, not an artifact. Do so whenever you explain how something works, changes or fits together; not for a fact, a short answer or a report on your work. First run `workshop widget "<title>"`, as a step of its own: the person sees it being made, and you are told where and how to write it. To change a widget, use its title again; do that rather than add a near copy. Use an artifact only when the person asks for one, or the page must be shared or kept outside this session.
 
 ## Artifacts
 

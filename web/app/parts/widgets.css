@@ -190,7 +190,12 @@
 }
 /* its name in the terminal */
 .chat-link {
+  position: absolute;
+  z-index: 7;
   cursor: pointer;
+}
+.sq.wpill:not(:hover) span {
+  opacity: 0; /* closed, only its mark shows */
 }
 .sq.wpill {
   background: var(--accent-soft);

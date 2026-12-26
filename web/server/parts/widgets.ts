@@ -245,7 +245,7 @@ function numbersSaid(dir: string): string {
   ].join('\n');
 }
 const how = (dir: string, title: string) => `
-It is one HTML fragment with its own <style> and <script>. It has no network: no libraries, no images from elsewhere. The bar is about 300px wide and the person can enlarge it, so draw with SVG (a viewBox, width 100%) or HTML that stretches. Little text and no heading: the bar shows the title. Use these CSS variables, which follow light and dark: --bg --panel --line --ink --ink-2 --accent --accent-soft --ok --warn --bad.
+Write the files with your Write or Edit tool, not from the shell. It is one HTML fragment with its own <style> and <script>. It has no network: no libraries, no images from elsewhere. The bar is about 300px wide and the person can enlarge it, so draw with SVG (a viewBox, width 100%) or HTML that stretches. Little text and no heading: the bar shows the title. Use these CSS variables, which follow light and dark: --bg --panel --line --ink --ink-2 --accent --accent-soft --ok --warn --bad.
 
 Begin it with this block:
 <script type="application/json" id="widget">{"title":${JSON.stringify(title)},"sets":{"battery":90},"uses":["weight"]}</script>
