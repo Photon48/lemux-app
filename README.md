@@ -117,3 +117,7 @@ things it remembers itself, such as what you archived, are in
 
 Grown out of [lemux](https://github.com/Photon48/lemux), which does this from
 tmux.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
