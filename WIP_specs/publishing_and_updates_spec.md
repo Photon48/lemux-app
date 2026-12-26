@@ -2,82 +2,101 @@ progress: 0
 
 # Publishing and updates spec
 
-Status: draft, not agreed. "(owner)" marks what the owner said. Everything else is proposed. Section 9 has the questions that need an answer before this goes to To do.
+Status: draft. "(owner)" marks what the owner said or decided. Everything else is proposed. The questions are answered (section 8); what is left before To do is the owner reading it.
 
-## 1. Why
+## 1. What this is for
 
-- People may be using the open source project as their own workstation while we keep changing it (owner).
-- Whatever we build needs an update script, so that people can update cleanly, when they decide to (owner).
+Four things, and nothing else:
 
-## 2. Where things stand (2026-12-23)
+1. **Same versions for everyone (owner).** lemux-app, its dependencies and Claude Code are the versions we tested together, so a person's own Claude Code or setup cannot break lemux-app.
+2. **Folders keep working (owner).** A folder already set up with lemux-app moves safely to what a newer lemux-app expects.
+3. **Updating is simple (owner).** One command, run when the person chooses.
+4. **The repository goes public (owner),** with nothing in it about any other project.
 
-- `Photon48/lemux-app` is private on GitHub, with no tags and no releases. The install line in the README only works for people with access. It has to be made public before anyone else can install or update.
-- "Update" today means running the install line again. It pulls whatever was committed last, finished or not.
-- lemux-app runs straight from its checkout, and the page is read from disk on every load. Changing the files under a running lemux-app gives a new page talking to an old server.
-- Nothing checks that a new version starts, and there is no way back if it does not.
-- What lemux-app remembers is in `~/.lemux/app.json`. A key it lacks gets a default. There is no way to change something already saved when its meaning changes.
+## 2. Where things stand (2026-12-26)
 
-## 3. What a person sees
+- The repository is private, has no license, no tags and no releases.
+- lemux-app runs whichever `claude` is on the person's PATH, and starts it with flags that depend on the Claude Code version (`--system-prompt-snapshot off`, `--append-system-prompt-file`, `--settings`). A different version on their machine can break it.
+- Node dependencies are installed with `npm install`; tinify-claude is fetched at its latest commit. Two installs of the same lemux-app can differ.
+- "Update" is running the install line again. It takes the latest commit, checks nothing, and has no way back.
+- A folder's version stamp does not work: `workshop.ts` writes the current number over whatever was saved, every time it reads. lemux-app cannot tell that a folder is from an older version.
+- The stamp is in `~/.lemux/app.json`, on one machine. The spec folders it describes are in the project's git. A second machine, or a second person, cannot see what the folder is at.
+- The only folder upgrade so far, `web/migrate.ts`, was written for one folder and is run by hand. It is careful (dry run, backup, undo script, commits nothing) and is the model for section 4.
 
-1. lemux-app tells them that a version is out. Nothing is installed by itself.
-2. They run `lemux-app update` in a terminal, when it suits them.
-3. It shows what is new in every release since theirs.
-4. If lemux-app is open, it says for how many folders and asks before closing it. Sessions working at that moment are stopped; conversations are kept.
-5. It ends on the new version, or back on the old one with the reason.
+## 3. Same versions for everyone
 
-Also `lemux-app update --check` (only look), `lemux-app update --yes` (do not ask) and `lemux-app --version`.
+**lemux-app carries its own versions. No Docker (owner).**
 
-## 4. Releases
+- A release is a git tag, `v0.2.0`. It fixes the Node dependencies (lockfile, installed with `npm ci`), the Claude Code version, the tinify-claude commit and jq.
+- lemux-app installs its own copy of Claude Code, inside its own folder, and runs only that one, with its self-update turned off. The person's own `claude` is not touched and no longer matters.
+- Node itself stays the person's: 20 or newer, checked at install. Carrying our own Node is left for later, if versions cause trouble.
+- To check when building: how the copy is installed (the agent SDK already brings one), and that sessions last used by a newer Claude Code in the person's own terminal still open in ours.
 
-- A release is a git tag, `v0.2.0`. Its message is the release notes. People get releases, never the commits in between.
-- A new install gets the newest release too, not the latest commit.
-- A published tag is never moved or deleted. A bad release is fixed by the next one.
+Why not Docker: the sessions are Claude Code working on the person's project, so they would run in the container too. They would lose the person's tools and logins, the project's installed dependencies would not run there, everyone would log in to Claude Code again, and existing sessions are found only if the folder has the same path inside. A sandbox for sessions is a different goal and would be its own spec.
 
-## 5. The update
+## 4. Folders keep working
 
-In order. Until step 4, nothing has been touched.
+- **A stamp that works.** The folder's layout version is in a small file in the folder, committed with it. `app.json` has a version of its own. Neither is overwritten by reading.
+- **Numbered steps.** `web/steps/` holds the upgrades in order, each from one version to the next. `migrate.ts` becomes step 1.
+- **When a folder is opened,** lemux-app compares the stamp with what it expects:
+  - the same: it opens.
+  - older: it shows what would change (folders moved, files edited, folders made) and asks. Nothing is changed before the person agrees.
+  - newer: it changes nothing and says to update lemux-app.
+- **Before a step runs:** no session is working in the folder (lemux-app knows; `migrate.ts` could not), it is the main checkout, and the files it would touch have no uncommitted changes.
+- **A way back:** a backup of `app.json` and of files git does not have, and an undo script. Nothing is committed: the commit is the person's.
+- **Folders are upgraded when opened, not during the update.** The update cannot know which folders exist or are in use.
+- What needs no step: the guide and the lock settings, which are written again at every start.
 
-1. Fetch the releases from the official repository, also for someone whose copy is a fork.
-2. Stop, and change nothing, if they have edited lemux-app's own files or have commits of their own. Say which files, or give the merge command. A `package-lock.json` that npm rewrote does not count as an edit.
-3. Show the notes and close lemux-app (section 3). Refuse if the command was run from a session inside lemux-app that would be closed with it.
-4. Set aside the installed dependencies and a copy of `app.json`, and switch to the release.
-5. Run the **new** release's `install.sh`: dependencies, starting the server once on an empty folder to see that it works, and any change to `app.json` (section 6).
-6. If anything in 4 or 5 fails, or is interrupted, put back the code, the dependencies and `app.json`.
-7. If the machine died halfway, lemux-app says so instead of starting, and the next `lemux-app update` puts things back before it goes on.
+## 5. Updating and publishing
 
-Step 5 has to be right in the first release: the update script that runs is always the one people already have, so anything a later release needs must be reachable through that release's own `install.sh`.
+**Knowing a release is out (owner):** while lemux-app is open it asks GitHub at most once a day whether there is a newer release, sending nothing about the person. A setting turns it off. It is said as a nudge above the terminal and as one line in the terminal at start. Nothing is installed by itself.
 
-## 6. Changing what is already saved
+**`lemux-app update`**, run by the person:
 
-- `web/steps.ts` holds a list of numbered changes to `app.json`, empty at first. Each runs once per machine and keeps a copy of the file from before.
-- A step is needed only when something already saved moves, is renamed or changes meaning.
-- They run during the update, or when lemux-app starts if someone updated by hand with git.
-- Not covered: changes to people's own project folders, as the first migration was. If a release ever needs that, it gets its own spec.
+1. Shows what is new in each release since theirs.
+2. Stops and changes nothing if they have edited lemux-app's own code.
+3. Asks before closing a running lemux-app. Conversations are kept.
+4. Switches to the release, installs its fixed versions, and starts the server once to see that it works.
+5. If anything fails, puts the old version back and says why.
 
-## 7. Publishing
+**`./release.sh 0.2.0`**, run by the owner:
 
-`./release.sh 0.2.0`, run by the owner:
+1. Runs the checks (typecheck, lint, formatting, tests).
+2. Runs the check of section 6: the release stops if a private name is found.
+3. Drafts the notes from the commits.
+4. Rehearses the update from the previous release in a scratch folder, with a folder at the old layout.
+5. Asks, then pushes the tag.
 
-1. Checks that the branch is `lemux-app`, committed, and not behind GitHub, and that typecheck, lint, formatting and tests pass.
-2. Drafts the notes from the `feat` and `fix` commit subjects since the last release, or takes a file.
-3. Sets the version, commits and tags, on this machine only.
-4. **Rehearses:** installs the previous release in a scratch folder with a copy of the owner's `app.json`, and updates it to the new one. If that fails, the commit and tag are taken back.
-5. Shows the notes, asks, then pushes the branch and the tag together and makes the GitHub release page.
+The first release is `v0.1.0`.
 
-`--dry-run` stops after the rehearsal and takes everything back.
+## 6. Going public
 
-## 8. Building and checking
+The repository is made public as part of this work (owner), under the MIT license (owner). There is to be nothing in it about any other project (owner).
 
-- **Files:** new `update.sh`, `release.sh`, `web/steps.ts`, `web/server/parts/update.ts`; changes to `install.sh`, `lemux-app`, `app.ts`, `nudges.js` and the README.
-- **`CLAUDE.md` stays short (owner):** two lines at most. Releases go out only through `release.sh`; a change to something already saved needs a step in `web/steps.ts`.
-- **Tests:** a normal update across several releases; a failing install put back; a cut-off update recovered; own edits and own commits left alone; a copy without history; steps run once.
-- **By hand, before the first release:** closing a running lemux-app, a real install and update between two scratch releases, and the notice in the page.
+What was found on 2026-12-26: lemux-app's own files named a private project that lemux-app was being built and tested on, and described its work. None of it has reached a public repository.
 
-## 9. Open questions
+Before it is made public, in this order:
 
-1. **Looking for new versions.** The workshop spec says nothing runs in the background. The proposal: ask GitHub at most once a day while lemux-app is open, sending nothing about the person, with a setting to turn it off. The alternative is to look only when someone runs `lemux-app update --check`; then most people will not know a release exists. *Proposed: once a day.*
-2. **Where it is said.** *Proposed: a nudge above the terminal, plus a line in the terminal at start.* By the rule for nudges, someone who has pressed "Got it" for three releases gets no more of them in the page; the terminal line stays.
-3. **People who changed the code.** *Proposed: stop and give them the merge command.* The alternative is to try the merge for them, which can leave them with conflicts.
-4. **Making the repository public.** When, and is it part of this work or separate? The first release depends on it.
-5. **The first version number.** *Proposed: 0.1.0, which `package.json` already says.*
-6. **tinify-claude** is fetched at its latest commit on every install, so a release can change after it was tested. *Proposed: leave it for now; pin it to a commit later if it causes trouble.*
+1. **The files.** Two mock-ups and one comment are reworded (done 2026-12-26, not committed). `completed_specs/workshop_spec.md` still has it: no session can edit a Completed spec, so the owner has to open it for the edit. Another session's draft in `WIP_specs/` has it too.
+2. **The history.** The old wording is in six commits. They are rewritten and force-pushed while the repository is still private. The owner sees the rewrite first. Branch folders of other sessions are set up again afterwards.
+3. **What a text search cannot see.** Every frame of the README's animations is looked at. `demo.gif` shows the owner's first name and Claude plan: the owner says whether it stays. Pull requests and issues on GitHub are read.
+4. **The license.** A `LICENSE` file, MIT, and a line in the README.
+5. **The owner makes it public**, or tells a session to.
+
+**So it does not come back:** `release.sh` searches the files and every commit since the last release for the names in a list, and stops if it finds one. The list is on the owner's machine, in `~/.lemux/`, never in the repository. Sessions here are told the rule: an example uses a made-up project.
+
+## 7. Building and checking
+
+- **Order:** section 6 first, since nobody else can install until the repository is public. Then fixed versions and the update command, then the folder steps, then the first release.
+- **`CLAUDE.md` stays short (owner):** two lines at most. Releases go out only through `release.sh`; a change to a folder's layout or to what is saved needs a step in `web/steps/`.
+- **Tests:** every step against a folder at the version before it; a folder newer than the app left alone; a failed update put back; own edits left alone; the private-name check stopping a release.
+- **By hand, before the first release:** an install and an update between two scratch releases, and a real folder upgraded and undone.
+
+## 8. Decided (2026-12-26)
+
+- No Docker (owner).
+- lemux-app looks for a new release once a day, with a setting to turn it off (owner).
+- Making the repository public is part of this work (owner).
+- MIT license (owner).
+- Nothing about any other project in lemux-app (owner).
+- Proposed and not objected to: the person's own Node; the notice as a nudge and a terminal line; `v0.1.0` first; the tinify-claude commit fixed per release.
