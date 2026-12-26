@@ -77,10 +77,10 @@ What was found on 2026-12-26: lemux-app's own files named a private project that
 
 Before it is made public, in this order:
 
-1. **The files.** Two mock-ups and one comment are reworded (done 2026-12-26, not committed). `completed_specs/workshop_spec.md` still has it: no session can edit a Completed spec, so the owner has to open it for the edit. Another session's draft in `WIP_specs/` has it too.
-2. **The history.** The old wording is in six commits. They are rewritten and force-pushed while the repository is still private. The owner sees the rewrite first. Branch folders of other sessions are set up again afterwards.
-3. **What a text search cannot see.** Every frame of the README's animations is looked at. `demo.gif` shows the owner's first name and Claude plan: the owner says whether it stays. Pull requests and issues on GitHub are read.
-4. **The license.** A `LICENSE` file, MIT, and a line in the README.
+1. **The files.** Done 2026-12-26: two mock-ups, one comment and the completed workshop spec are reworded.
+2. **The history.** Done 2026-12-26: every commit was rewritten and force-pushed; a search of the whole history finds nothing. There are no pull requests or issues. Still to do: GitHub keeps the old commits for a while for anyone who has their id, and the local `workshop` branch still has the old wording and must not be pushed.
+3. **What a text search cannot see.** Still to do: every frame of the README's animations is looked at. `demo.gif` shows the owner's first name and Claude plan: the owner says whether it stays.
+4. **The license.** Done 2026-12-26: `LICENSE`, MIT, and a line in the README.
 5. **The owner makes it public**, or tells a session to.
 
 **So it does not come back:** `release.sh` searches the files and every commit since the last release for the names in a list, and stops if it finds one. The list is on the owner's machine, in `~/.lemux/`, never in the repository. Sessions here are told the rule: an example uses a made-up project.
