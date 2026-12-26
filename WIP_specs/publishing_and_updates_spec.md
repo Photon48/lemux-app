@@ -79,9 +79,9 @@ Before it is made public, in this order:
 
 1. **The files.** Done 2026-12-26: two mock-ups, one comment and the completed workshop spec are reworded.
 2. **The history.** Done 2026-12-26: every commit was rewritten and force-pushed; a search of the whole history finds nothing. There are no pull requests or issues. The cleaned history was then pushed to a fresh GitHub repository, so no old commit is kept there. Still to do: the owner deletes the old copy, renamed `lemux-app-old` and private; the local `workshop` branch still has the old wording and must not be pushed.
-3. **What a text search cannot see.** Still to do: every frame of the README's animations is looked at. `demo.gif` shows the owner's first name and Claude plan: the owner says whether it stays.
+3. **What a text search cannot see.** Done 2026-12-26: the README's animations are rendered from a script that uses a made-up weather app, and the script was read. `demo.gif`, the old tmux demo that showed the owner's first name, was not used anywhere and is removed.
 4. **The license.** Done 2026-12-26: `LICENSE`, MIT, and a line in the README.
-5. **The owner makes it public**, or tells a session to.
+5. **Made public** 2026-12-26, on the owner's word.
 
 **So it does not come back:** `release.sh` searches the files and every commit since the last release for the names in a list, and stops if it finds one. The list is on the owner's machine, in `~/.lemux/`, never in the repository. Sessions here are told the rule: an example uses a made-up project.
 
