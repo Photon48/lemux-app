@@ -15,3 +15,6 @@ web/node_modules/
 
 # tinify-claude and jq, fetched by install.sh
 vendor/
+
+# what lemux-app keeps in a folder it runs on: files dropped into sessions
+.lemux/
