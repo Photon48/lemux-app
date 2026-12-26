@@ -1,4 +1,5 @@
 // Paths that arrive in requests are untrusted: resolve them before trusting a prefix.
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -11,4 +12,16 @@ export function insideDir(file: string, root: string): boolean {
   const r = path.resolve(root);
   const f = path.resolve(file);
   return f === r || f.startsWith(r + path.sep);
+}
+
+// Where files dropped into a project's sessions are saved, made ready. They are the person's own
+// (screenshots, mostly), so git is told to pass over the folder from inside it: the project's
+// .gitignore is not ours to change. One that is there already is left as it is.
+export const dropsOf = (dir: string): string => path.join(dir, '.lemux', 'files');
+export function readyDrops(dir: string): string {
+  const files = dropsOf(dir);
+  fs.mkdirSync(files, { recursive: true });
+  const ignore = path.join(dir, '.lemux', '.gitignore');
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '# files dropped into lemux-app: not for git\n*\n');
+  return files;
 }

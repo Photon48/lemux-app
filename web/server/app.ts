@@ -15,7 +15,7 @@ import { PROJECTS, munge, turns, textOf, ending } from './transcript.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 import * as pty from 'node-pty';
 import { CLAUDE_BIN } from './sessions.js';
-import { insideDir } from './paths.js';
+import { dropsOf, insideDir, readyDrops } from './paths.js';
 import { artifactsOf, artifactsAcross, namedIn, isSlug, idInLink } from './artifacts.js';
 import * as W from './workshop.js';
 import * as L from './lock.js';
@@ -30,7 +30,7 @@ const DIR = fs.realpathSync(process.env.LEMUX_APP_DIR || process.cwd());
 const HOME = path.join(PROJECTS, munge(DIR)); // where Claude Code keeps this folder's transcripts
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, '..', 'app');
-const FILES = path.join(DIR, '.lemux', 'files');
+const FILES = dropsOf(DIR);
 // tinify-claude: the person's own install if there is one, else the copy that came with lemux-app
 const BUNDLED = path.join(HERE, '..', '..', 'vendor');
 const OWN_TINIFY = path.join(os.homedir(), '.claude', 'skills', 'tinify-claude', 'tinify-claude');
@@ -1484,7 +1484,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     const data = Buffer.from(str(b.data), 'base64');
     const had = A.sentBefore(FILES, name, data);
     if (had) return json(res, 200, { path: had });
-    fs.mkdirSync(FILES, { recursive: true });
+    readyDrops(DIR);
     const file = path.join(FILES, `${Date.now()}-${name}`);
     fs.writeFileSync(file, data);
     return json(res, 200, { path: file });
@@ -1956,4 +1956,5 @@ clipPrograms();
 writeGuide();
 writeLock();
 migrateProgress();
+if (fs.existsSync(FILES)) readyDrops(DIR); // made before git was told to pass over it
 listen(Number(process.env.PORT || 4400));
