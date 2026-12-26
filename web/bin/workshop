@@ -10,6 +10,8 @@
 #   workshop progress <spec> <0-100>   set the percent of the spec you are building
 #   workshop override <spec> "<why>"   open the text of an agreed spec, or of one you do not hold
 #   workshop override <spec> done      close it again
+#   workshop override code "<why>"     change code outside a spec, on the branch of this folder, for this turn
+#   workshop override code done        close it again
 #   workshop branch <spec>             build the spec you hold on the branch of this folder
 #   workshop take <spec>               hold a spec: at once if nobody holds it, else the person is asked
 #   workshop own <artifact>            ask the person to add you as an owner
@@ -18,7 +20,7 @@ if [ -z "${LEMUX_URL:-}" ] || [ -z "${LEMUX_TOKEN:-}" ]; then
   exit 1
 fi
 case "${1:-status}" in
-  -h|--help|help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help|help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 # take and own wait for the person's answer in the app
 out=$(curl -sS --max-time 110 -G "$LEMUX_URL/api/workshop/session" \

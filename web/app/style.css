@@ -1435,14 +1435,6 @@ select.status:hover {
   border-color: var(--ok);
   color: var(--ok);
 }
-.row .free {
-  flex: none;
-  padding: 0 5px;
-  border: 1px solid var(--warn);
-  border-radius: 4px;
-  font: 10.5px/1.5 var(--body);
-  color: var(--warn);
-}
 .vhead .rn {
   width: 22em;
   max-width: 100%;

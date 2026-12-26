@@ -386,13 +386,13 @@ test('a commit that takes specs only needs no spec that is In progress', (t) => 
   refused(sh('R', 'git commit -m "docs: what is staged is not only specs"'), /cannot change the project/);
 });
 
-test('a session the person gave a free hand writes the project with no spec', () => {
-  const free = structuredClone(shop);
-  W.setFree(free, 'R', true);
-  allowed(code('R', 'Write', { file_path: spec('README.md'), content: 'x' }, main, free));
-  allowed(code('R', 'Bash', { command: 'git commit -am "docs: a typo"' }, main, free));
+test('under a code override a session writes the project with no spec, on that branch', () => {
+  const open = structuredClone(shop);
+  W.overrideCode(open, 'R', 'main', 'a typo');
+  allowed(code('R', 'Write', { file_path: spec('README.md'), content: 'x' }, main, open));
+  allowed(code('R', 'Bash', { command: 'git commit -am "docs: a typo"' }, main, open));
   refused(
-    code('B', 'Write', { file_path: spec('README.md'), content: 'x' }, main, free),
+    code('B', 'Write', { file_path: spec('README.md'), content: 'x' }, main, open),
     /cannot change the project|is in Staging/
   );
 });

@@ -218,10 +218,18 @@ function writeLock() {
   fs.writeFileSync(LOCK, JSON.stringify(L.settings(hook), null, 2) + '\n');
 }
 const TOLD = ['--append-system-prompt-file', GUIDE, '--system-prompt-snapshot', 'off', '--settings', LOCK];
+// a session's turn ended: an override it had open closes
+function endTurn(me: string) {
+  const { overrides, code } = W.holdings(shop(), me);
+  if (overrides.length || code) reshape((w) => void W.turnEnded(w, me));
+}
 // a session's CLI is about to use a tool: may it?
 function lockSays(me: string, b: Record<string, unknown>): string {
   if (b.hook_event_name === 'UserPromptSubmit') {
     const says: string[] = [];
+    // a turn the person stopped ends with no Stop: what it had open closes now. A prompt sent
+    // while cc is at work is part of the turn that is going on, and closes nothing
+    if (meta(me)?.open === false) endTurn(me);
     if (shop().notes[me]?.length) {
       // what changed for this session since its last turn
       let notes: string[] = [];
@@ -233,8 +241,7 @@ function lockSays(me: string, b: Record<string, unknown>): string {
     return says.length ? JSON.stringify(L.told(says.join('\n\n'))) : '';
   }
   if (b.hook_event_name === 'Stop') {
-    // its turn ended: an override it had open closes
-    if (W.holdings(shop(), me).overrides.length) reshape((w) => void W.turnEnded(w, me));
+    endTurn(me);
     return '';
   }
   seeSpecs();
@@ -515,6 +522,8 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
         ? `The person agreed. You now own ${name}.`
         : `Declined. You were not added as an owner of ${name}.`;
   }
+  // `code` is never a spec's name here: a spec called code.md is named with its .md
+  if (todo === 'override' && said === 'code') return codeOverride(me, here, (q.get('more') || '').trim());
   const found = W.specsCalled(specs, said);
   if (todo === 'who') {
     const a = found.length ? undefined : artCalled(said).hits[0];
@@ -621,6 +630,19 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
   return yes
     ? `The person agreed. You now hold ${s.name}, at ${s.file}.`
     : `Declined. You were not given ${s.name}. It stays with ${holder ? quoted(holder) : 'nobody'}.`;
+}
+// `workshop override code "<why>"`, and `done`: a change outside a spec, on the branch it is run on.
+function codeOverride(me: string, here: Branch, why: string): string {
+  if (why === 'done') {
+    let had = false;
+    reshape((w) => (had = W.codeDone(w, me)));
+    return had ? 'Closed. Code is no longer open for you.' : 'You had no code override open.';
+  }
+  const no = W.mayOverrideCode(shop(), me, here.name, why, aboveOf(me), W.specsIn(DIR), titleOf);
+  if (no) return no;
+  blocked.delete(me);
+  reshape((w) => W.overrideCode(w, me, here.name, why));
+  return `Open. You can change code on the branch ${here.name}, in ${here.path}, until this turn ends, or until you run: workshop override code done. It is never a way to build. Your reason is kept and shown to the person.`;
 }
 // What the page shows of the workshop.
 // A spec nobody holds says which session last edited it: a hint for the person
@@ -749,17 +771,28 @@ function workshopNow() {
     merged: w.merged,
     merging: mergeNow(),
     asks: asks.map(asked),
-    free: w.free,
     blocked: [...blocked]
       .filter(([id, at]) => Date.now() - at < BLOCKED_FOR && !codeOf(id, w, specs))
       .map(([id]) => id),
     // each session: may it change code now, and under which spec
     code: Object.fromEntries(list().map((x) => [x.id, codeOf(x.id, w, specs)])),
+    // and the code overrides it opened lately, newest first
+    coded: Object.fromEntries(
+      [...new Set(w.code.map((o) => o.by))].map((id) => [
+        id,
+        W.codeLately(w, id).map(({ branch, why, at }) => ({ branch, why, at })),
+      ])
+    ),
   };
 }
-// the spec a session is building, if it may change code now ('': a free hand)
-function codeOf(id: string, w = shop(), specs = W.specsIn(DIR)): { spec: string; branch: string } | null {
-  if (w.free.includes(id)) return { spec: '', branch: '' };
+// the spec a session is building, if it may change code now; or its code override, and why
+function codeOf(
+  id: string,
+  w = shop(),
+  specs = W.specsIn(DIR)
+): { spec: string; branch: string; why?: string } | null {
+  const o = W.codeOpen(w, id);
+  if (o) return { spec: '', branch: o.branch, why: o.why };
   const builders = [id, ...aboveOf(id)];
   const s = specs.find((x) => x.group.key === 'doing' && builders.includes(W.holderOf(w, x.name)));
   return s ? { spec: s.name, branch: w.specs[s.name]?.branch ?? '' } : null;
@@ -767,12 +800,13 @@ function codeOf(id: string, w = shop(), specs = W.specsIn(DIR)): { spec: string;
 function codeSays(me: string, here: Branch): string {
   const w = shop();
   const no = W.mayBuild(w, me, here.name, aboveOf(me), W.specsIn(DIR), titleOf);
-  const c = codeOf(me, w);
+  const o = W.codeOpen(w, me);
+  const under = o && `under an override: ${o.why}`;
   if (!no)
-    return c?.spec
-      ? `You can change code on the branch ${here.name}, under ${c.spec}.`
-      : 'You can change code: the person gave you a free hand.';
-  return `You cannot change code here. ${no.replace(/^Refused\. /, '')}`;
+    return o?.branch === here.name
+      ? `You can change code on the branch ${here.name}, ${under}`
+      : `You can change code on the branch ${here.name}, under ${codeOf(me, { ...w, code: [] })?.spec}.${o ? ` Code is open for you on the branch ${o.branch} too, ${under}` : ''}`;
+  return `You cannot change code here. ${no.replace(/^Refused\. /, '')}${o && o.branch !== here.name ? `\nCode is open for you on the branch ${o.branch}, ${under}` : ''}`;
 }
 
 // ---------- the one move ----------
@@ -1378,13 +1412,6 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       const to = isId(b.session) ? b.session : '';
       if (!p.endsWith('share') && !to) return json(res, 400, { error: 'no session named' });
       reshape((w) => (p.endsWith('share') ? W.share(w, key, b.on !== false) : W.give(w, key, to)));
-      return json(res, 200, { ok: true });
-    }
-    if (p === '/api/workshop/free') {
-      // a free hand: this session changes the project with no spec. The person's to give, and to take back.
-      if (!isId(b.session)) return json(res, 400, { error: 'no session named' });
-      const to = b.session;
-      reshape((w) => W.setFree(w, to, b.on !== false));
       return json(res, 200, { ok: true });
     }
     const spec = W.specsIn(DIR).find((s) => s.name === str(b.spec));
