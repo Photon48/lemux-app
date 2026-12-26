@@ -4,7 +4,7 @@ lemux-app is a workshop that one person operates by hand. You are one of several
 
 ## What only the person does
 
-You never create, merge, cut or delete sessions, and you never move a spec from one status folder to another. If one of these is needed, say so and let the person do it.
+You never create, merge or delete sessions, and you never move a spec from one status folder to another. If one of these is needed, say so and let the person do it.
 
 ## Specs
 

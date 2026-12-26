@@ -1025,33 +1025,19 @@ function renderList() {
     return carry(el, s);
   };
   const kidsOf = (s) => live.filter((k) => k.parent === s.id);
-  // a session cut in two: the one it goes on in sits right after it, and they keep one place
-  const inParts = (all) => {
-    const after = (s) => {
-      const next = all.find((x) => x.id === s.continues);
-      return next ? [next, ...after(next)] : [];
-    };
-    return all.filter((s) => !all.some((x) => x.continues === s.id)).map((s) => [s, ...after(s)]);
-  };
   const nest = (s) => {
     if (!here(s)) return moved(s);
     const kids = kidsOf(s);
-    return h(
-      'div',
-      {},
-      row(s),
-      kids.length > 0 && h('div', { className: 'kids' }, inParts(kids).flat().map(nest))
-    );
+    return h('div', {}, row(s), kids.length > 0 && h('div', { className: 'kids' }, kids.map(nest)));
   };
   // a tree sits by its newest session; inside a group, newest tree first
   const newest = (s) => Math.max(s.mtime, ...kidsOf(s).map(newest));
   const size = (s) => (here(s) ? 1 : 0) + kidsOf(s).reduce((n, k) => n + size(k), 0);
   const byGroup = new Map();
   const roots = [...live.filter((s) => !shown.has(s.parent)), ...movedFrom(st.branch)];
-  const latest = (parts) => Math.max(...parts.map(newest));
-  for (const parts of inParts(roots).sort((a, b) => latest(b) - latest(a))) {
-    const g = dayGroup(latest(parts));
-    byGroup.set(g, [...(byGroup.get(g) || []), ...parts]);
+  for (const s of roots.sort((a, b) => newest(b) - newest(a))) {
+    const g = dayGroup(newest(s));
+    byGroup.set(g, [...(byGroup.get(g) || []), s]);
   }
   const group = ([label]) => {
     const trees = byGroup.get(label);
@@ -1143,7 +1129,6 @@ function hideBar() {
   bar.hidden = true;
   $('#ask-in').value = '';
   picked = '';
-  window.lemux?.emit('unhighlight');
 }
 document.addEventListener('mousedown', (e) => bar.contains(e.target) || hideBar());
 $('#ask-in').onkeydown = (e) => {
@@ -1282,8 +1267,7 @@ async function connect(el, params, onClose, onPick) {
       const row = rowAt(e);
       mouse = { at: Infinity, input: row >= inputTop(x) };
       const up = (e) => {
-        const rows = [row, rowAt(e)].sort((a, b) => a - b); // the first and last it covers
-        mouse = { ...mouse, x: e.clientX, y: e.clientY, rows, at: Date.now() };
+        mouse = { ...mouse, x: e.clientX, y: e.clientY, at: Date.now() };
         // an Option-drag highlights in the terminal itself
         setTimeout(() => x.hasSelection() && pickup(x.getSelection()));
       };
@@ -1375,14 +1359,6 @@ async function showCli(id) {
   setTimeout(loadList, 1500);
 }
 
-// Lets go of the terminal while its session is being rewritten; showCli comes back to it.
-function leaveCli(words) {
-  const old = cli;
-  cli = null;
-  old?.close();
-  $('#cli-body').replaceChildren(h('p', { className: 'empty', textContent: words }));
-}
-
 // The words side quests started from, lit in the terminal. The CLI redraws
 // its screen as it pleases, so they are looked for again each time it goes quiet.
 function lightCli() {
@@ -1443,7 +1419,6 @@ function offer(words, mouse) {
   const below = mouse.y + 14 + bar.offsetHeight < innerHeight;
   bar.style.left = Math.max(8, Math.min(mouse.x - 40, innerWidth - bar.offsetWidth - 8)) + 'px';
   bar.style.top = (below ? mouse.y + 14 : mouse.y - bar.offsetHeight - 14) + 'px';
-  window.lemux?.emit('highlight', text, mouse.rows);
 }
 
 // Compacting happens in a sheet over the page, the way /tinify-claude looks in the CLI.
@@ -1712,7 +1687,7 @@ else
   );
 
 // ---------- the bigger pieces ----------
-// Shared, Merge, Cut and the search bar are files of their own (app/parts/).
+// Shared, Merge and the search bar are files of their own (app/parts/).
 // This is what they are handed of the page, and how they hear of what happens:
 // lemux.on('list' | 'shop' | 'session' | 'head', fn) is called after each is drawn.
 const heard = {};
@@ -1733,12 +1708,6 @@ window.lemux = {
   insert,
   insertPath,
   loadList: () => loadList(),
-  hideBar,
-  showCli,
-  leaveCli,
-  // the terminal on the page, and the rows of it that are the conversation
-  term: () => cli?.x,
-  convRows: () => (cli?.x ? onScreen(cli.x).slice(0, inputTop(cli.x)) : []),
   artIcon,
   turnEl,
   under,
@@ -1753,7 +1722,7 @@ window.lemux = {
   on: (what, fn) => (heard[what] ??= []).push(fn),
   emit: (what, ...a) => (heard[what] ?? []).forEach((fn) => fn(...a)),
 };
-for (const part of ['shared', 'merge', 'cut', 'search', 'nudges']) {
+for (const part of ['shared', 'merge', 'search', 'nudges']) {
   document.head.append(h('link', { rel: 'stylesheet', href: `/parts/${part}.css` }));
   await import(`/parts/${part}.js`);
 }

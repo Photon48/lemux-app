@@ -38,14 +38,12 @@ test("the fold: A leaves the list, its side quests are B's, and B may be deleted
     parent: { A: 'B', q: 'A', q2: 'A0', other: 'X' },
     replaced: { A0: 'A' },
     marks: { A: 'words', q: 'more words' },
-    continues: { X: 'A', B: 'A' },
     archived: ['A', 'X'],
   };
   fold(s, 'A', 'B');
   assert.deepEqual(s.folded, { old: 'A', A: 'B' });
   assert.deepEqual(s.parent, { q: 'B', q2: 'B', other: 'X' });
   assert.deepEqual(s.marks, { q: 'more words' });
-  assert.deepEqual(s.continues, { X: 'B' });
   assert.deepEqual(s.archived, ['X']);
 });
 

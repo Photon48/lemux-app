@@ -2,7 +2,7 @@
 
 ## Nudges
 
-A nudge is one line above the terminal that tells the person, at the moment it applies, about something they can do: compact a long session, cut it where the topic changed, merge a finished side quest, share an artifact, ask lemux. They exist because the big features are gestures (drag, highlight) that nobody finds by looking.
+A nudge is one line above the terminal that tells the person, at the moment it applies, about something they can do: compact a long session, merge a finished side quest, share an artifact, ask lemux. They exist because the big features are gestures (drag, highlight) that nobody finds by looking.
 
 - **Where:** `web/app/parts/nudges.js`. Each nudge is one entry in `NUDGES`: a `kind`, an `about(session)` that is its trigger (it returns what the nudge is about, or nothing), what it `says`, and optionally one button.
 - **Rules:** one at a time, in the order of the list; "Got it" silences it for the thing it was about; three of one kind and that kind is never shown again.

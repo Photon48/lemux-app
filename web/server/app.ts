@@ -21,9 +21,8 @@ import * as W from './workshop.js';
 import * as L from './lock.js';
 import { lastEdited, type Last } from './lastedited.js';
 import { shared } from './parts/shared.js';
-import { merge, mergeNow, draftAfter, reopened } from './parts/merge.js';
-import { cut, closed } from './parts/cut.js';
-import { firstPrompt } from './parts/cut-transcript.js';
+import { closed, merge, mergeNow, draftAfter, reopened } from './parts/merge.js';
+import { firstPrompt } from './parts/first-prompt.js';
 import { search } from './parts/search.js';
 
 const DIR = fs.realpathSync(process.env.LEMUX_APP_DIR || process.cwd());
@@ -146,7 +145,6 @@ type Store = {
   parent: Record<string, string>;
   marks: Record<string, string>;
   folded: Record<string, string>; // merged: a session → the one it went into; it stays on disk and is never run again
-  continues: Record<string, string>; // cut in two: the session that took the later turns
   workshop?: Record<string, unknown>; // by folder: who holds and owns what (workshop.ts)
 };
 const STORE = path.join(LEMUX_DIR, 'app.json');
@@ -157,7 +155,7 @@ function load(): Store {
   } catch {
     /* first run */
   }
-  return { archived: [], replaced: {}, parent: {}, marks: {}, folded: {}, continues: {}, ...saved };
+  return { archived: [], replaced: {}, parent: {}, marks: {}, folded: {}, ...saved };
 }
 function save(change: (s: Store) => void) {
   const s = load();
@@ -497,7 +495,7 @@ type Meta = {
 };
 const metas = new Map<string, Meta>();
 // How full the conversation was at its last request, as the transcript records it. Past LONG
-// the page reminds the person that it can be compacted or cut. (A compacted copy starts at nought.)
+// the page reminds the person that it can be compacted. (A compacted copy starts at nought.)
 const LONG = 100_000;
 function fullness(text: string): number {
   const at = text.lastIndexOf('"cache_read_input_tokens"');
@@ -612,7 +610,6 @@ function list() {
           branch: on.name,
           ...(from && from !== on ? { from: from.name } : {}),
           ...(parent && parent !== id ? { parent, excerpt: st.marks[id] } : {}),
-          ...(st.continues[id] ? { continues: now(st.continues[id]) } : {}),
         },
       ];
     });
@@ -1385,7 +1382,7 @@ function listen(port: number) {
   server.once('listening', up).listen(port, '127.0.0.1');
 }
 // ---------- the bigger pieces ----------
-// Shared, Merge, Cut and the search bar are files of their own in parts/. Each
+// Shared, Merge and the search bar are files of their own in parts/. Each
 // is handed what it needs of the app, and answers the requests that are its.
 const app = {
   DIR,
@@ -1442,7 +1439,7 @@ export type Part = {
   gone?: (id: string, app: App) => void;
   replaced?: (was: string, now: string, app: App) => void;
 };
-const PARTS: Part[] = [shared, merge, cut, search];
+const PARTS: Part[] = [shared, merge, search];
 
 clipPrograms();
 writeGuide();
