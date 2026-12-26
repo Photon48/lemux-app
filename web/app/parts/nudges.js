@@ -3,7 +3,7 @@
 // One at a time, each with a way to say "I know". Told three times about one kind of thing, the
 // person is taken to know it, and that kind is not said again.
 const L = window.lemux;
-const { h, $, st, byId, nameOf, change, moveTo } = L;
+const { h, $, st, byId, nameOf, moveTo } = L;
 
 const KEY = 'lemux-nudges';
 const ENOUGH = 3;
@@ -60,8 +60,7 @@ const NUDGES = [
     kind: 'locked',
     about: (s) => st.shop.blocked?.includes(s.id) && s.id,
     says: () =>
-      'This session holds no spec that is In progress, so it cannot change code. Drag a To do spec onto it to start one, or give it a free hand for a change that needs no spec.',
-    act: (s) => ['Give a free hand', () => change('free', { session: s.id, on: true })],
+      'This session holds no spec that is In progress, so it cannot change code. Drag a To do spec onto it to start one.',
   },
   {
     kind: 'compact',

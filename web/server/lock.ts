@@ -5,7 +5,7 @@
 // those the person let read it, and the folders of which there is one copy are
 // used in the main checkout and nowhere else. And code follows the spec: the
 // project's other files are written only by a session that holds a spec that is
-// In progress, on that spec's branch.
+// In progress, on that spec's branch, or that opened a code override there.
 //
 // What gets past it, by measurement: a spec named with @ in the prompt (attached
 // with no tool call), a search that names no folder, and a shell command that

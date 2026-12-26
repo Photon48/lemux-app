@@ -53,7 +53,21 @@ An override is for the spec's text, when a change is needed. It is not a way to 
 
 You change the project's files, and run the git commands that change a branch, only while you hold a spec that is In progress, and only on that spec's branch: the branch of the folder you were in when you ran `workshop move <spec> in-progress`. `workshop branch <spec>`, run in another folder, builds it there instead.
 
-Without one you can still read anything you may read, run tests, write a Draft spec, use shared files and commit specs. A side quest changes code under the spec of the session it came from. For a change that needs no spec, the person can give you a free hand.
+Without one you can still read anything you may read, run tests, write a Draft spec, use shared files and commit specs. A side quest changes code under the spec of the session it came from.
+
+### Why code is locked
+
+Three things have to stay true:
+
+1. **Nothing is built before the person agreed to it.** A spec is agreed in To do, and built after that.
+2. **Every change has one spec, one session and one branch.** Sessions share one folder. This keeps them out of each other's work, and lets the person tell why a file changed.
+3. **What the person reviewed is what gets merged.** A branch in Staging does not change under its pull request, and Completed work is not reopened.
+
+### A change outside a spec
+
+Some changes break none of the three: bringing a folder up to date with what was merged, pushing a commit of specs, removing test files you left behind, a small fix the person asked for that needs no agreeing. For one of these, run `workshop override code "<why>"` in the folder of the branch, make the change, then run `workshop override code done`. It closes by itself when your turn ends. The person is not asked. Your reason is kept and shown to them.
+
+It is never a way to build. To build a spec, start it, or move it back from Staging. More work on something Completed is a new spec. The app refuses a code override on a branch another session is building on, and on a branch in Staging.
 
 ## Artifacts
 
@@ -78,6 +92,7 @@ The person has a search agent that points at sessions, specs, artifacts and file
 - `workshop move <spec> <status>`: change a spec's status (`draft`, `todo`, `in-progress`, `staging`, `completed`)
 - `workshop progress <spec> <0-100>`: set the percent of the spec you are building
 - `workshop override <spec> "<why>"`, then `workshop override <spec> done`: change the text of an agreed spec, or of one you do not hold
+- `workshop override code "<why>"`, then `workshop override code done`: change code outside a spec, for a reason that leaves the three true
 - `workshop branch <spec>`: build the spec you hold on the branch of the folder you are in
 - `workshop take <spec>`: hold a spec nobody holds; for one another session holds, the person is asked
 - `workshop own <artifact>`: ask the person, through the app, to add you as an owner

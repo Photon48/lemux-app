@@ -155,6 +155,8 @@ export type Event = {
   session?: string; // a pass: to whom
 };
 export type Override = { by: string; why: string; at: number };
+// one code override: a session changed code on a branch with no spec, and why. `open`: it still may
+export type CodeOverride = Override & { branch: string; open?: true };
 export type SpecRec = {
   holder?: string;
   readers: string[];
@@ -169,7 +171,7 @@ export type Workshop = {
   specs: Record<string, SpecRec>; // by spec name
   artifacts: Record<string, { owners: string[]; shared?: boolean }>; // by artifact id
   merged: Record<string, string[]>; // a session → the sessions folded into it, oldest first
-  free: string[]; // sessions the person gave a free hand: they change the project with no spec
+  code: CodeOverride[]; // every code override, oldest first, the ones open now included
   notes: Record<string, string[]>; // a session → what it is to be told at its next turn
 };
 export const VERSION = 2;
@@ -178,13 +180,15 @@ export const empty = (): Workshop => ({
   specs: {},
   artifacts: {},
   merged: {},
-  free: [],
+  code: [],
   notes: {},
 });
 // what was saved, whatever version wrote it, with nothing missing
 export function read(saved: unknown): Workshop {
   const s = (typeof saved === 'object' && saved !== null ? saved : {}) as Partial<Workshop>;
-  return { ...empty(), ...s, v: VERSION };
+  const w = { ...empty(), ...s, v: VERSION };
+  Reflect.deleteProperty(w, 'free'); // older records: the free hand there used to be
+  return w;
 }
 const uniq = (ids: string[]) => [...new Set(ids)];
 const without = (ids: string[], id: string) => ids.filter((x) => x !== id);
@@ -421,7 +425,8 @@ export const progressIn = (w: Workshop, name: string) => w.specs[name]?.progress
 // ---------- specs: an override ----------
 // The one way a spec's text changes once it is agreed, or when it is another
 // session's: said out loud, with a reason, and on the record. It opens the
-// text and nothing else: it moves nothing, sets no percent and unlocks no code.
+// text and nothing else: it moves nothing, sets no percent and unlocks no code
+// (a code override is another thing, further down).
 export function mayOverride(w: Workshop, session: string, at: Place, why: string): string {
   const { group, name } = at;
   if (group.key === 'wip' && holderOf(w, name) === session)
@@ -440,8 +445,9 @@ export function overrideDone(w: Workshop, name: string, session: string): boolea
   tidy(w);
   return had;
 }
-// a session's turn ended: what it had open closes
+// a session's turn ended: what it had open closes, code included
 export function turnEnded(w: Workshop, session: string): string[] {
+  codeDone(w, session);
   const open = Object.entries(w.specs)
     .filter(([, s]) => s.overrides?.some((o) => o.by === session))
     .map(([n]) => n);
@@ -489,7 +495,9 @@ export function putBack(w: Workshop, name: string, at = Date.now()) {
 // A session changes the project's files only while it holds a spec that is In
 // progress, on the branch that spec is built on. A side quest works under the
 // spec of the session it came from (`above`: its parents, nearest first). A
-// session the person gave a free hand needs no spec.
+// change that builds nothing needs no spec: the session opens a code override.
+const CODE_LINE = 'workshop override code "<why>"';
+const OUTSIDE_A_SPEC = ` For a change that builds nothing and leaves the three reasons true, run: ${CODE_LINE}`;
 export function mayBuild(
   w: Workshop,
   session: string,
@@ -498,7 +506,21 @@ export function mayBuild(
   specs: SpecFile[],
   title: (id: string) => string
 ): string {
-  if (w.free.includes(session)) return '';
+  const no = needsSpec(w, session, branch, above, specs, title);
+  if (!no) return '';
+  const on = onBranch(w, session, branch, above, specs);
+  // an override does not outlast what it would have been refused for
+  if (codeOpen(w, session, branch) && !on.theirs && !on.staged) return '';
+  return on.theirs ? no : no + OUTSIDE_A_SPEC;
+}
+function needsSpec(
+  w: Workshop,
+  session: string,
+  branch: string,
+  above: string[],
+  specs: SpecFile[],
+  title: (id: string) => string
+): string {
   const builders = [session, ...above];
   const held = specs.filter((s) => s.group.held && builders.includes(holderOf(w, s.name)));
   const building = held.filter((s) => s.group.key === 'doing');
@@ -509,7 +531,7 @@ export function mayBuild(
     return `Refused. ${b.name} is built on the branch ${w.specs[b.name]?.branch || 'of the main checkout'}, and this is ${branch ? `the branch ${branch}` : 'the main checkout'}. ${mine(b) ? `To build it here instead, run in this folder: workshop branch ${b.name}` : `It is held by "${title(holderOf(w, b.name))}".`}`;
   const [s] = held.filter(mine);
   if (!s)
-    return 'Refused. You hold no spec that is In progress, so you cannot change the project. To build a spec, take one that is in To do (workshop take <spec>) and start it (workshop move <spec> in-progress). For a change that needs no spec, ask the person for a free hand.';
+    return 'Refused. You hold no spec that is In progress, so you cannot change the project. To build a spec, take one that is in To do (workshop take <spec>) and start it (workshop move <spec> in-progress).';
   return {
     wip: `Refused. ${s.name} is a Draft, and a Draft is not built. When the person says it is good, move it to To do, then start it: workshop move ${s.name} ${WORD.doing}`,
     todo: `Refused. ${s.name} is in To do. To start building it, run in the folder of its branch: workshop move ${s.name} ${WORD.doing}`,
@@ -518,9 +540,60 @@ export function mayBuild(
     done: `Refused. ${s.name} is Completed.`,
   }[s.group.key];
 }
-export function setFree(w: Workshop, session: string, on: boolean) {
-  w.free = on ? uniq([...w.free, session]) : without(w.free, session);
+// the specs that have a say about a branch: the one this session builds there (a side quest:
+// its parent's), one another session builds there, and one in Staging there
+function onBranch(w: Workshop, session: string, branch: string, above: string[], specs: SpecFile[]) {
+  const there = specs.filter((s) => (w.specs[s.name]?.branch ?? '') === branch);
+  const doing = there.filter((s) => s.group.key === 'doing' && holderOf(w, s.name));
+  const isMine = (s: SpecFile) => [session, ...above].includes(holderOf(w, s.name));
+  return {
+    mine: doing.find(isMine),
+    theirs: doing.find((s) => !isMine(s)),
+    staged: there.find((s) => s.group.key === 'staging'),
+  };
 }
+
+// ---------- code: an override ----------
+// A change outside a spec: the session opens code on one branch by itself, with
+// a reason, until its turn ends. Nobody judges the reason. It is kept and shown
+// to the person, and the cases a rule can name are refused.
+export function mayOverrideCode(
+  w: Workshop,
+  session: string,
+  branch: string,
+  why: string,
+  above: string[],
+  specs: SpecFile[],
+  title: (id: string) => string
+): string {
+  if (!why.trim()) return `Refused. An override needs a reason. Run: ${CODE_LINE}`;
+  const { mine, theirs, staged } = onBranch(w, session, branch, above, specs);
+  if (mine) return `You are building ${mine.name} here. No override is needed.`;
+  if (theirs)
+    return `Refused. ${theirs.name} is being built on this branch by "${title(holderOf(w, theirs.name))}". Its code is that session's to change.`;
+  return staged
+    ? `Refused. ${staged.name} is in Staging on this branch. To change it, move it back: workshop move ${staged.name} ${WORD.doing}`
+    : '';
+}
+// One branch at a time: opening one closes the one before.
+export function overrideCode(w: Workshop, session: string, branch: string, why: string, at = Date.now()) {
+  codeDone(w, session);
+  w.code = [...w.code, { by: session, branch, why, at, open: true as const }].slice(-KEPT);
+}
+export function codeDone(w: Workshop, session: string): boolean {
+  const mine = w.code.filter((o) => o.by === session && o.open);
+  for (const o of mine) Reflect.deleteProperty(o, 'open');
+  return mine.length > 0;
+}
+// the override a session has open, on that branch or (none named) on any
+export const codeOpen = (w: Workshop, session: string, branch?: string) =>
+  w.code.filter((o) => o.open && o.by === session && (branch === undefined || o.branch === branch)).at(-1);
+// a session's last few, newest first
+export const codeLately = (w: Workshop, session: string, n = 5) =>
+  w.code
+    .filter((o) => o.by === session)
+    .slice(-n)
+    .reverse();
 
 // ---------- what a session is told at its next turn ----------
 export function note(w: Workshop, session: string, says: string) {
@@ -570,7 +643,9 @@ function everywhere(w: Workshop, id: string, to: string) {
       s.overrides = s.overrides.flatMap((o) => (o.by !== id ? [o] : to ? [{ ...o, by: to }] : []));
   }
   for (const a of Object.values(w.artifacts)) a.owners = swap(a.owners);
-  w.free = swap(w.free);
+  // a deleted session's stay on the record, with nothing open
+  if (!to) codeDone(w, id);
+  else for (const o of w.code) if (o.by === id) o.by = to;
   const told = w.notes[id];
   Reflect.deleteProperty(w.notes, id);
   if (told && to) w.notes[to] = [...(w.notes[to] ?? []), ...told];
@@ -586,7 +661,7 @@ export function merge(w: Workshop, a: string, b: string) {
 }
 // Compact: a tiny copy took the session's place. It is the same session to the
 // person, so all that the session had is the copy's: what it holds in every
-// status, what it reads, its open overrides, its free hand.
+// status, what it reads, its open overrides, code included.
 export function replaced(w: Workshop, was: string, now: string) {
   if (was === now) return;
   everywhere(w, was, now);
@@ -618,7 +693,7 @@ export function holdings(w: Workshop, session: string) {
       .filter(([, a]) => a.shared)
       .map(([n]) => n),
     merged: w.merged[session] ?? [],
-    free: w.free.includes(session),
+    code: codeOpen(w, session),
   };
 }
 

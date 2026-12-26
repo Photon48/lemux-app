@@ -575,12 +575,14 @@ function renderShop() {
   const read = specs.filter((s) => s.readers.includes(st.cur));
   $('#strip-specs').hidden = !specs.length;
   const code = st.shop.code?.[st.cur];
-  draw($('#strip-specs'), [st.cur, held, read, code], () => [
+  const coded = st.shop.coded?.[st.cur] ?? [];
+  draw($('#strip-specs'), [st.cur, held, read, code, coded], () => [
     h('span', { className: 'lab', textContent: 'Specs' }),
     ...held.map((s) => specChip(s, percent(s))),
     ...read.map((s) => specChip(s, h('i', { textContent: 'read' }))),
     !held.length && !read.length && h('span', { className: 'lab', textContent: 'none' }),
-    // code follows the spec: open while this session builds a spec that is In progress
+    // code follows the spec: open while this session builds a spec that is In progress, or while
+    // it has an override open for a change outside one
     h('span', { className: 'lab', textContent: 'Code' }),
     h('span', {
       className: 'schip code ' + (code ? 'open' : 'shut'),
@@ -588,12 +590,16 @@ function renderShop() {
         ? 'locked'
         : code.spec
           ? `open · ${code.branch || 'main checkout'}`
-          : 'open · free hand',
-      title: !code
-        ? 'This session cannot change the project’s files: it holds no spec that is In progress.'
-        : code.spec
-          ? `It builds ${code.spec}, and can change files on that spec’s branch.`
-          : 'You gave it a free hand: it changes the project with no spec.',
+          : 'open · override',
+      title: [
+        !code
+          ? 'This session cannot change the project’s files: it holds no spec that is In progress.'
+          : code.spec
+            ? `It builds ${code.spec}, and can change files on that spec’s branch.`
+            : `It opened code on ${code.branch || 'the main checkout'} for this turn, for a change outside a spec: ${code.why}`,
+        ...(coded.length ? ['', 'Its last overrides:'] : []),
+        ...coded.map((o) => `${new Date(o.at).toLocaleString()} · ${o.branch || 'main checkout'} · ${o.why}`),
+      ].join('\n'),
     }),
   ]);
   renderViewer();
@@ -1129,16 +1135,10 @@ function renderList() {
         title: s.state !== 'idle' ? STATES[s.state] : s.live ? 'open here, not working' : '',
       }),
       h('span', { className: 'name', textContent: s.title, title: s.title }),
-      st.shop.free?.includes(s.id) &&
-        h('span', {
-          className: 'free',
-          textContent: 'free hand',
-          title: 'It changes the project with no spec. Take it back from its ⋯.',
-        }),
       h('button', {
         className: 'more',
         textContent: '⋯',
-        title: 'Rename, side quest, compact, free hand, archive, delete',
+        title: 'Rename, side quest, compact, archive, delete',
         onclick: (e) => sessionMenu(s, e),
       })
     );
@@ -1666,7 +1666,6 @@ function sessionMenu(s, e) {
   // deleting a session takes its side quests with it, and theirs
   const under = (id) => st.sessions.filter((x) => x.parent === id).reduce((n, x) => n + 1 + under(x.id), 0);
   const quests = under(s.id);
-  const free = st.shop.free?.includes(s.id);
   // the specs it holds are left with no session: named before the person says yes
   const holds = (st.shop.specs ?? []).filter((x) => x.holder === s.id).map((x) => x.name);
   const trash = quests ? `Trash it and its ${plural(quests, 'side quest')}?` : 'Move to Trash?';
@@ -1688,11 +1687,6 @@ function sessionMenu(s, e) {
         ]
       : []),
     ['Compact', () => askCompact(s.id)],
-    // a free hand: it changes the project with no spec. Off unless the person says so.
-    [
-      free ? 'Take back the free hand' : 'Give a free hand',
-      () => change('free', { session: s.id, on: !free }),
-    ],
     [s.archived ? 'Unarchive' : 'Archive', () => void act('/api/archive', { ids: [s.id], on: !s.archived })],
     [
       'Delete',
