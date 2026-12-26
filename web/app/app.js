@@ -1262,7 +1262,8 @@ function renderHead() {
 // ---------- highlights ----------
 // The words a side quest started from, found again in what cc wrote, whatever
 // whitespace the lines they are drawn on put between them.
-const wordsRe = (excerpt) => new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'));
+const wordsRe = (excerpt, flags = '') =>
+  new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'), flags);
 // the side quests started from this session's words, and the words this session itself came from
 function spots() {
   const me = byId(st.cur);
@@ -1512,7 +1513,7 @@ async function showCli(id) {
 // The words side quests started from, lit in the terminal. The CLI redraws
 // its screen as it pleases, so they are looked for again each time it goes quiet.
 function lightCli() {
-  for (const old of document.querySelectorAll('#cli-body > .cli-pill')) old.remove();
+  for (const old of document.querySelectorAll('#cli-body > .cli-pill, #cli-body .chat-link')) old.remove();
   const screen = $('#cli-body .xterm-screen');
   if (!cli?.x || !screen) return;
   for (const d of cli.marks) d.dispose();
@@ -1531,9 +1532,8 @@ function lightCli() {
     cli.marks.push(...[marker, d].filter(Boolean));
     return d;
   };
-  for (const [to, arrow] of spots()) {
-    const m = wordsRe(to.excerpt).exec(text);
-    if (!m) continue;
+  // `look`: how the words are lit. `run`: a click on them does it too
+  const light = (m, look, className, title, run, onWords, ...kids) => {
     let first = -1;
     lines.forEach(([y, at], n) => {
       const stop = (lines[n + 1]?.[1] ?? text.length) - 1;
@@ -1541,22 +1541,63 @@ function lightCli() {
       const b = Math.min(m.index + m[0].length, stop);
       while (a < b && text[a] === ' ') a++; // not the indent of a wrapped line
       if (a >= b) return;
-      mark(y, a - at, b - a, { backgroundColor: '#5a4710', foregroundColor: '#ffd978' });
+      mark(y, a - at, b - a, look);
       if (first < 0) first = y;
+      const row = y - buf.viewportY;
+      if (!onWords || row < 0 || row >= x.rows) return;
+      // a place to click, over the words; if the CLI has drawn something else there since, it does nothing
+      const words = text.slice(a, b);
+      const there = () => onScreen(x)[row]?.slice(a - at, b - at) === words;
+      const spot = h('span', { className: 'chat-link', title, onclick: () => there() && run() });
+      spot.onmousedown = (e) => there() && e.stopPropagation(); // the CLI is not clicked as well
+      Object.assign(spot.style, {
+        left: `${((a - at) * 100) / x.cols}%`,
+        top: `${(row * 100) / x.rows}%`,
+        width: `${((b - a) * 100) / x.cols}%`,
+        height: `${100 / x.rows}%`,
+      });
+      screen.append(spot);
     });
     // The way into the side quest (or back) sits in the margin beside the line the
     // words start on, so it never covers what the CLI wrote; it opens out on hover.
     const row = first - buf.viewportY;
-    if (row < 0 || row >= x.rows) continue;
-    const pill = h(
-      'button',
-      { className: 'sq cli-pill', title: to.title, onclick: () => open(to.id) },
-      arrow.trim(),
-      h('span', { textContent: ' ' + to.title })
-    );
+    if (row < 0 || row >= x.rows) return;
+    const pill = h('button', { className: 'sq cli-pill ' + className, title, onclick: run }, kids);
     pill.style.top = screen.offsetTop + (row * screen.clientHeight) / x.rows + 'px';
     $('#cli-body').append(pill);
+  };
+  for (const [to, arrow] of spots()) {
+    const m = wordsRe(to.excerpt).exec(text);
+    const look = { backgroundColor: '#5a4710', foregroundColor: '#ffd978' };
+    if (m)
+      light(
+        m,
+        look,
+        '',
+        to.title,
+        () => open(to.id),
+        false,
+        arrow.trim(),
+        h('span', { textContent: ' ' + to.title })
+      );
   }
+  // the names of widgets, each a way to it
+  for (const to of window.lemux?.chatLinks?.() ?? [])
+    for (const m of text.matchAll(wordsRe(to.text, 'g'))) {
+      const look = to.dim
+        ? { backgroundColor: '#1c232b', foregroundColor: '#94a3b3' }
+        : { backgroundColor: '#163a38', foregroundColor: '#5fc9c2' };
+      light(
+        m,
+        look,
+        `wpill${to.dim ? ' dim' : ''}`,
+        to.title,
+        to.run,
+        true,
+        '◧',
+        h('span', { textContent: ' ' + to.title })
+      );
+    }
 }
 // Highlight something in the terminal and the same bar offers a side quest on
 // it, unless it is what the person is typing themselves.
@@ -1830,6 +1871,7 @@ new EventSource('/api/events').onmessage = (m) => {
   const e = JSON.parse(m.data);
   if (e.type === 'state') void loadList();
   if (e.type === 'workshop') void loadShop();
+  if (e.type === 'widgets') window.lemux.emit('widgets', e.id);
   // a name in a message just sent that is none of the session's: edited by hand, most likely
   if (e.type === 'broken')
     toast(
@@ -1886,12 +1928,13 @@ window.lemux = {
   change,
   moveTo,
   lightHeld,
+  lightCli,
   foldOf: (key) => opened[key], // undefined: never folded or unfolded by the person
   keepFold,
   on: (what, fn) => (heard[what] ??= []).push(fn),
   emit: (what, ...a) => (heard[what] ?? []).forEach((fn) => fn(...a)),
 };
-for (const part of ['shared', 'merge', 'search', 'nudges']) {
+for (const part of ['shared', 'widgets', 'merge', 'search', 'nudges']) {
   document.head.append(h('link', { rel: 'stylesheet', href: `/parts/${part}.css` }));
   await import(`/parts/${part}.js`);
 }

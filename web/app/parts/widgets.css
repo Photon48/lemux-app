@@ -1,0 +1,215 @@
+/* widgets: the first tab of the bar on the right */
+#widgets {
+  gap: 10px;
+}
+#widgets > * {
+  flex: none;
+}
+.wlab {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 20px;
+  font: 600 11px/1 var(--body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.wlab button {
+  color: var(--accent);
+  font: 500 12px/1.5 var(--body);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.wnone,
+.whole {
+  margin: 0;
+  padding: 22px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: center;
+}
+.wcard {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: grab;
+  transition: box-shadow 0.25s;
+  animation: wland 0.3s ease-out;
+}
+@keyframes wland {
+  from {
+    opacity: 0;
+    transform: translateX(-30px);
+  }
+}
+.wcard:hover {
+  border-color: var(--ink-2);
+}
+.wcard.kept {
+  border-color: var(--accent);
+}
+.wcard.live {
+  cursor: default;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.wcard.moved,
+.wcard.hit {
+  border-color: var(--mark-ink);
+  box-shadow: 0 0 0 3px var(--mark);
+}
+.wcard.made {
+  display: none;
+}
+.wcard header {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 2px 4px 2px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wcard header .t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wcard header button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--ink-2);
+}
+.wcard header button:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+.wcard.kept .lock {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.wcard header svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wbody {
+  max-height: 420px;
+  overflow: hidden auto;
+}
+.wcard.big .wbody {
+  max-height: 75vh;
+}
+.wbody iframe {
+  display: block;
+  width: 100%;
+  height: 120px;
+  border: 0;
+}
+/* at rest its controls do nothing, and look it */
+.wcard:not(.live) iframe {
+  pointer-events: none;
+  opacity: 0.85;
+}
+.wcard.folded .wbody,
+.wcard.folded .wlinks,
+.wcard.folded .wwrong {
+  display: none;
+}
+.wcard.folded header {
+  color: var(--ink-2);
+}
+.wwrong {
+  margin: 0;
+  padding: 0 12px 10px;
+  color: var(--bad);
+  font-size: 12px;
+}
+.wlinks {
+  margin: 0;
+  padding: 0 12px 9px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.wlinks:empty {
+  display: none;
+}
+.wlinks::before {
+  content: '⇄ ';
+}
+/* the popup: the card itself, over the page */
+.wback {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.5);
+}
+.wcard.big {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 41;
+  width: min(760px, 94vw);
+  max-height: 92vh;
+  overflow: auto;
+  transform: translate(-50%, -50%);
+  animation: none;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+}
+.wcard.big header {
+  padding: 8px 10px 4px 14px;
+  font-size: 15px;
+}
+.wcard.big .grow {
+  display: none;
+}
+/* being made: code that is typed until the widget is there */
+.wcard.making {
+  cursor: default;
+  border: 1px dashed var(--accent);
+}
+.wcard.making pre {
+  height: 176px;
+  margin: 0;
+  padding: 2px 12px 10px;
+  overflow: hidden;
+  color: var(--ink-2);
+  font: 12px/1.5 var(--mono);
+}
+/* its name in the terminal */
+.chat-link {
+  position: absolute;
+  z-index: 7;
+  cursor: pointer;
+}
+.sq.wpill:not(:hover) span {
+  opacity: 0; /* closed, only its mark shows */
+}
+.sq.wpill {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.sq.wpill:hover {
+  outline-color: var(--accent);
+}
+.sq.wpill.dim {
+  opacity: 0.65;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wcard {
+    animation: none;
+    transition: none;
+  }
+}

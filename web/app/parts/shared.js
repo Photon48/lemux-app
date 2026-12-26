@@ -33,7 +33,7 @@ const cross = (title, run) =>
 // ---------- what can be dragged where ----------
 const col = $('#shared');
 const intoShared = (el, run) =>
-  el.closest('#shared') && { el: col, says: 'Share with every session', run: () => (show(true), run()) };
+  el.closest('#shared') && { el: col, says: 'Share with every session', run: () => (show('specs'), run()) };
 // onto the conversation: its name goes into the prompt
 const intoPrompt = (el, thing) =>
   st.cur &&
@@ -136,19 +136,31 @@ function chips(name, all, chip) {
   ];
 }
 document.addEventListener('dragend', () => ($('#menu').hidden = true));
-// ---------- the Shared column ----------
+// ---------- the bar on the right ----------
+// Two tabs: the open session's widgets (widgets.js fills it), and the project's specs with what is
+// shared. Folded, it is a strip with the names of both.
+const TABS = { widgets: 'Widgets', specs: 'Specs · Shared' };
 let open = L.foldOf('shared') !== false; // open unless the person shut it
-function show(on, keep = false) {
-  open = on;
-  if (keep) L.keepFold('shared', on);
+let tab = 'widgets';
+const tabs = Object.entries(TABS).map(([key, name]) =>
+  h('button', { className: 'tab', role: 'tab', textContent: name, onclick: () => show(key) })
+);
+const tabOf = (key) => tabs[Object.keys(TABS).indexOf(key)];
+function show(key) {
+  open = !!key;
+  tab = key || tab;
+  L.keepFold('shared', open);
   col.classList.remove('peek');
-  col.classList.toggle('open', on);
+  col.classList.toggle('open', open);
+  col.dataset.tab = tab;
+  for (const t of tabs) t.ariaSelected = String(open && t === tabOf(tab));
+  L.emit('bar');
 }
-const rail = h('button', {
-  className: 'rail',
-  title: 'Shared with every session',
-  onclick: () => show(true, true),
-});
+L.bar = {
+  show,
+  showing: (key) => open && tab === key,
+  light: (key, on) => tabOf(key).classList.toggle('new', on), // something came in while it was not in view
+};
 const [fileList, artList] = [h('div', { className: 'slist' }), h('div', { className: 'slist' })];
 // Two parts, one under the other: the project's specs, which are there whichever session is
 // open, and what is shared with every session. With nothing shared yet, that part says how to.
@@ -159,13 +171,8 @@ const nothingYet = h('p', {
 });
 const panel = h(
   'div',
-  { className: 'panel' },
-  h(
-    'button',
-    { className: 'shut', onclick: () => show(false, true) },
-    'Specs',
-    h('span', { textContent: '▸' })
-  ),
+  { className: 'panel', id: 'specs-shared' },
+  h('div', { className: 'shut', textContent: 'Specs' }),
   $('#specs-sec'),
   h('div', { className: 'shead', textContent: 'Shared' }),
   nothingYet,
@@ -174,8 +181,23 @@ const panel = h(
   artsHead,
   artList
 );
-col.append(rail, panel);
-show(open);
+col.append(
+  h(
+    'div',
+    { className: 'tabs', role: 'tablist' },
+    tabs,
+    h('button', {
+      className: 'fold',
+      textContent: '▸',
+      title: 'Fold',
+      ariaLabel: 'Fold',
+      onclick: () => show(''),
+    })
+  ),
+  h('div', { className: 'panel', id: 'widgets' }),
+  panel
+);
+show(open && tab);
 
 // (each row says what it is, so that the search bar can light it)
 const marked = (el, key, value) => {
@@ -221,7 +243,7 @@ document.addEventListener('dragleave', (e) => fromFinder(e) && !e.relatedTarget 
 document.addEventListener('drop', (e) => fromFinder(e) && left());
 document.addEventListener('dragend', () => col.classList.remove('peek'));
 col.addEventListener('dragover', (e) => {
-  if (col.classList.contains('can') && !open) col.classList.add('peek');
+  if (col.classList.contains('can') && !L.bar.showing('specs')) col.classList.add('peek');
   if (!fromFinder(e)) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = 'copy';
@@ -236,7 +258,7 @@ col.addEventListener('dragleave', (e) => {
 col.addEventListener('drop', (e) => {
   if (!fromFinder(e)) return;
   e.preventDefault();
-  show(true);
+  show('specs');
   // the drop's data must be read now: it is gone once this handler returns
   void addAll(
     [...e.dataTransfer.items]
@@ -286,8 +308,6 @@ function render() {
   $('#strip-arts').hidden = !mine.length;
   draw($('#strip-arts'), mine, () => chips('Artifacts', mine, artChip));
 
-  const n = st.shop.specs.length + files.length + shared.length;
-  draw(rail, n, () => [h('span', { textContent: 'Specs · Shared' }), n > 0 && h('b', { textContent: n })]);
   nothingYet.hidden = files.length + shared.length > 0;
   filesHead.hidden = fileList.hidden = !files.length;
   artsHead.hidden = artList.hidden = !shared.length;

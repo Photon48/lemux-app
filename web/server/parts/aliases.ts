@@ -20,6 +20,7 @@ const KINDS = {
   file,
   folder: file,
   artifact: (name: string) => name,
+  widget: (name: string) => name,
 };
 export type Kind = keyof typeof KINDS;
 // what: which thing it is, in a way that lasts: a path, a spec's name, a session's or an artifact's id

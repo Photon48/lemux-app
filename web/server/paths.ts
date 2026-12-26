@@ -18,8 +18,10 @@ export function insideDir(file: string, root: string): boolean {
 // (screenshots, mostly), so git is told to pass over the folder from inside it: the project's
 // .gitignore is not ours to change. One that is there already is left as it is.
 export const dropsOf = (dir: string): string => path.join(dir, '.lemux', 'files');
-export function readyDrops(dir: string): string {
-  const files = dropsOf(dir);
+export const readyDrops = (dir: string): string => readyOwn(dir, 'files');
+// the same for any folder the app keeps in a project, such as its widgets
+export function readyOwn(dir: string, name: string): string {
+  const files = path.join(dir, '.lemux', name);
   fs.mkdirSync(files, { recursive: true });
   const ignore = path.join(dir, '.lemux', '.gitignore');
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '# files dropped into lemux-app: not for git\n*\n');

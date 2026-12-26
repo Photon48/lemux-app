@@ -15,7 +15,7 @@ import { PROJECTS, munge, turns, textOf, ending } from './transcript.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 import * as pty from 'node-pty';
 import { CLAUDE_BIN } from './sessions.js';
-import { dropsOf, insideDir, readyDrops } from './paths.js';
+import { dropsOf, insideDir, readyDrops, readyOwn } from './paths.js';
 import { artifactsOf, artifactsAcross, namedIn, isSlug, idInLink } from './artifacts.js';
 import * as W from './workshop.js';
 import * as L from './lock.js';
@@ -25,6 +25,7 @@ import { shared } from './parts/shared.js';
 import { closed, merge, mergeNow, draftAfter, reopened } from './parts/merge.js';
 import { firstPrompt } from './parts/first-prompt.js';
 import { search } from './parts/search.js';
+import { widgetNames, widgetSaid, widgets, type Shelf } from './parts/widgets.js';
 
 const DIR = fs.realpathSync(process.env.LEMUX_APP_DIR || process.cwd());
 const HOME = path.join(PROJECTS, munge(DIR)); // where Claude Code keeps this folder's transcripts
@@ -147,6 +148,7 @@ type Store = {
   parent: Record<string, string>;
   marks: Record<string, string>;
   folded: Record<string, string>; // merged: a session → the one it went into; it stays on disk and is never run again
+  widgets?: Record<string, Shelf>; // by session: which of its widgets are in the bar (parts/widgets.ts)
   workshop?: Record<string, unknown>; // by folder: who holds and owns what (workshop.ts)
   aliases?: Record<string, Aliases>; // by folder: the short names of what was brought into each session
 };
@@ -218,10 +220,11 @@ function writeLock() {
   fs.writeFileSync(LOCK, JSON.stringify(L.settings(hook), null, 2) + '\n');
 }
 const TOLD = ['--append-system-prompt-file', GUIDE, '--system-prompt-snapshot', 'off', '--settings', LOCK];
-// a session's turn ended: an override it had open closes
+// a session's turn ended: an override it had open closes, and it is making no widget
 function endTurn(me: string) {
   const { overrides, code } = W.holdings(shop(), me);
   if (overrides.length || code) reshape((w) => void W.turnEnded(w, me));
+  for (const part of PARTS) part.stopped?.(me, app);
 }
 // a session's CLI is about to use a tool: may it?
 function lockSays(me: string, b: Record<string, unknown>): string {
@@ -301,6 +304,10 @@ function thingFor(into: string, t: Record<string, unknown>): A.Thing | undefined
     const s = W.specsIn(DIR).find((x) => x.name === t.spec);
     return s && { kind: 'spec', what: s.name, name: s.name };
   }
+  if (t.widget) {
+    const w = widgetNames(DIR, into).find((x) => x.what === t.widget);
+    return w && { kind: 'widget', what: w.what, name: w.title };
+  }
   if (isId(t.session))
     return fs.existsSync(snapOf(into, t.session))
       ? { kind: 'session', what: t.session, name: titleOf(t.session) }
@@ -313,13 +320,18 @@ function thingFor(into: string, t: Record<string, unknown>): A.Thing | undefined
 function whereIs(me: string, { kind, what }: A.Alias): string {
   if (kind === 'spec') return W.specsIn(DIR).find((s) => s.name === what)?.file ?? '';
   if (kind === 'artifact') return artNow().find((a) => a.key === what)?.url ?? '';
+  // a side quest has the names of its parent's widgets too, and its own come first
+  if (kind === 'widget')
+    return [me, ...aboveOf(me)].map((id) => widgetSaid(DIR, id, what)).find(Boolean) ?? '';
   const file = kind === 'session' ? snapOf(me, what) : what;
   return fs.existsSync(file) ? file : '';
 }
 // what cc is told about the names in the message being sent
 function aliasesSay(me: string, message: string): string {
   if (resting.has(me)) return ''; // a merge's own prompt: the names in it are another session's
-  const { known, broken } = A.aliasesIn(message, aliasesOf(me));
+  // cc writes a widget's whole title, which the person may have copied: that is its name as well
+  const whole = widgetNames(DIR, me).map(({ alias, what }) => ({ alias, what, kind: 'widget' as const }));
+  const { known, broken } = A.aliasesIn(message, [...aliasesOf(me), ...whole]);
   if (broken.length) broadcast({ type: 'broken', session: me, names: broken });
   return A.explained(known, broken, (a) => whereIs(me, a));
 }
@@ -1621,6 +1633,8 @@ function serveStatic(res: http.ServerResponse, pathname: string, key = false) {
     res.writeHead(200, {
       'content-type': MIME[path.extname(file)] || 'application/octet-stream',
       'cache-control': 'no-cache', // a reload always gets the page as it is on disk
+      // a widget's frame holds what the page wrote in it, and can be sent nowhere else
+      'content-security-policy': "frame-src 'none'",
     });
     // opened by the app's own link: the page is handed the word that marks a request as the person's
     res.end(
@@ -1928,6 +1942,11 @@ const app = {
   rename,
   replace,
   artNow,
+  ownFolder: (name: string) => readyOwn(DIR, name),
+  aliasesOf,
+  merged(from: string, into: string): void {
+    for (const part of PARTS) part.merged?.(from, into, app);
+  },
   // what a session was asking for is no longer asked
   unask: (id: string) => asks.filter((a) => a.by === id).forEach((a) => settle(a.id, false)),
 };
@@ -1949,12 +1968,16 @@ export type Part = {
   // told when a session is deleted or replaced by its tiny copy
   gone?: (id: string, app: App) => void;
   replaced?: (was: string, now: string, app: App) => void;
+  merged?: (from: string, into: string, app: App) => void; // one session went into another
+  stopped?: (id: string, app: App) => void; // its turn ended
+  start?: (app: App) => void; // the app is starting
 };
-const PARTS: Part[] = [shared, merge, search];
+const PARTS: Part[] = [shared, widgets, merge, search];
 
 clipPrograms();
 writeGuide();
 writeLock();
 migrateProgress();
+for (const part of PARTS) part.start?.(app);
 if (fs.existsSync(FILES)) readyDrops(DIR); // made before git was told to pass over it
 listen(Number(process.env.PORT || 4400));

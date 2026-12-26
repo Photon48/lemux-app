@@ -87,7 +87,7 @@ test('in a message: the ones it has, once each, and the ones that were broken', 
     '[file](a.md)',
     '[ ] todo',
     '[session notes]',
-    '[widget: x]',
+    '[gadget: x]',
   ];
   for (const other of others) assert.deepEqual(inMessage(other), [[], []], other);
 });
