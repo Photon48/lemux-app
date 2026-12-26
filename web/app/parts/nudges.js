@@ -3,14 +3,15 @@
 // One at a time, each with a way to say "I know". Told three times about one kind of thing, the
 // person is taken to know it, and that kind is not said again.
 const L = window.lemux;
-const { h, $, st, byId, nameOf } = L;
+const { h, $, st, byId, nameOf, change, moveTo } = L;
 
 const KEY = 'lemux-nudges';
 const ENOUGH = 3;
 const known = () => JSON.parse(localStorage.getItem(KEY) || '{}');
-const closed = (kind, about) => {
+// `news`: it reports something that happened, so it is said every time, not three times only
+const closed = (kind, about, news) => {
   const all = known()[kind] ?? [];
-  return all.length >= ENOUGH || all.includes(about);
+  return (!news && all.length >= ENOUGH) || all.includes(about);
 };
 function close(kind, about) {
   const all = known();
@@ -20,9 +21,48 @@ function close(kind, about) {
 }
 
 const said = (s) => !!s.file; // something has been said in it: it has a transcript
+const specs = () => st.shop.specs ?? [];
+const statusOf = (key) => st.shop.groups.find((g) => g.key === key)?.name;
+// a spec this session moved by itself, last: what the nudge is about is that one move
+const movedBy = (s) => specs().find((x) => x.moved?.by === s.id);
+const aboutSpec = (about) => specs().find((x) => x.name === about.split('\n')[0]);
 // each: when it applies to the open session, what it is about (so that "I know" is about that
-// one thing), what it says, and a button if there is one thing to press
+// one thing), what it says, and a button if there is one thing to press (or a function that
+// gives the button for what it is about)
 const NUDGES = [
+  {
+    // a session moved its spec by itself: the person is told, and can move it back
+    kind: 'moved',
+    news: true,
+    about: (s) => {
+      const x = movedBy(s);
+      return x && `${x.name}\n${x.moved.at}`;
+    },
+    says: (s, about) => {
+      const x = aboutSpec(about);
+      return `This session moved ${x.name} from ${statusOf(x.moved.from)} to ${statusOf(x.group)}.`;
+    },
+    act: (s, about) => {
+      const x = aboutSpec(about);
+      // Completed is final, and a move the table does not have is not offered
+      return x.moves?.[x.moved.from] ? null : ['Move it back', () => moveTo(x.name, x.moved.from)];
+    },
+  },
+  {
+    kind: 'staging',
+    news: true,
+    about: (s) => specs().find((x) => x.holder === s.id && x.group === 'doing' && x.progress === 100)?.name,
+    says: (s, name) => `${name} is at 100%. Move it to Staging.`,
+    act: (s, name) => ['Move it to Staging', () => moveTo(name, 'staging')],
+  },
+  {
+    // it was just refused a change to the project's files
+    kind: 'locked',
+    about: (s) => st.shop.blocked?.includes(s.id) && s.id,
+    says: () =>
+      'This session holds no spec that is In progress, so it cannot change code. Drag a To do spec onto it to start one, or give it a free hand for a change that needs no spec.',
+    act: (s) => ['Give a free hand', () => change('free', { session: s.id, on: true })],
+  },
   {
     kind: 'compact',
     about: (s) => said(s) && s.long && s.id,
@@ -60,7 +100,7 @@ function render() {
   let tip, about;
   for (const t of s ? NUDGES : []) {
     about = t.about(s);
-    if (about && !closed(t.kind, about)) {
+    if (about && !closed(t.kind, about, t.news)) {
       tip = t;
       break;
     }
@@ -70,10 +110,11 @@ function render() {
   showing = now;
   line.hidden = !tip;
   if (!tip) return;
+  const act = typeof tip.act === 'function' ? tip.act(s, about) : tip.act;
   line.replaceChildren(
     h('span', { className: 'dot' }),
     h('span', { className: 'says', textContent: tip.says(s, about) }),
-    ...(tip.act ? [h('button', { className: 'do', textContent: tip.act[0], onclick: tip.act[1] })] : []),
+    ...(act ? [h('button', { className: 'do', textContent: act[0], onclick: act[1] })] : []),
     h('button', { className: 'x', textContent: 'Got it', onclick: () => close(tip.kind, about) })
   );
 }

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LEMUX_DIR } from './tree.js';
 import { PROJECTS, munge, turns, textOf, ending } from './transcript.js';
@@ -166,15 +166,35 @@ function save(change: (s: Store) => void) {
 }
 // This folder's workshop: who holds which spec, who owns which artifact, what was merged.
 const shop = () => W.read(load().workshop?.[DIR]);
-function reshape(change: (w: W.Workshop) => void) {
+// `because`: why a session that held a spec before the change and does not after it
+// lost it. It is told so at its next turn, and does not find out from a refused edit.
+function reshape(change: (w: W.Workshop) => void, because = '') {
   save((s) => {
     const w = W.read(s.workshop?.[DIR]);
+    const had = Object.entries(w.specs).map(([n, x]) => [n, x.holder ?? ''] as const);
     change(w);
+    if (because)
+      for (const [n, was] of had) {
+        const now = W.holderOf(w, n);
+        if (was && was !== now)
+          W.note(
+            w,
+            was,
+            `You no longer hold ${n}: ${because}. ${now ? `"${titleOf(now)}" holds it now.` : 'No session holds it now.'}`
+          );
+      }
     (s.workshop ??= {})[DIR] = w;
   });
   broadcast({ type: 'workshop' });
 }
 const titleOf = (id: string) => meta(id)?.title || 'a session that is gone';
+// the sessions a side quest came from, nearest first
+function aboveOf(id: string): string[] {
+  const { parent } = load();
+  const out: string[] = [];
+  for (let x = parent[id]; x && !out.includes(x) && x !== id; x = parent[x]) out.push(x);
+  return out;
+}
 
 // What every session is told when it starts: the core guide, with this folder's
 // paths in it. It goes into the system prompt, so it is still there after a
@@ -197,6 +217,21 @@ function writeLock() {
 const TOLD = ['--append-system-prompt-file', GUIDE, '--system-prompt-snapshot', 'off', '--settings', LOCK];
 // a session's CLI is about to use a tool: may it?
 function lockSays(me: string, b: Record<string, unknown>): string {
+  if (b.hook_event_name === 'UserPromptSubmit') {
+    // what changed for this session since its last turn
+    if (!shop().notes[me]?.length) return '';
+    let notes: string[] = [];
+    reshape((w) => (notes = W.notesFor(w, me)));
+    return JSON.stringify(
+      L.told(`From lemux-app, since your last turn:\n${notes.map((n) => `- ${n}`).join('\n')}`)
+    );
+  }
+  if (b.hook_event_name === 'Stop') {
+    // its turn ended: an override it had open closes
+    if (W.holdings(shop(), me).overrides.length) reshape((w) => void W.turnEnded(w, me));
+    return '';
+  }
+  seeSpecs();
   const input = typeof b.tool_input === 'object' && b.tool_input !== null ? b.tool_input : {};
   const tool = str(b.tool_name);
   const about = tool.startsWith('mcp__') ? namedIn(tool, input as Record<string, unknown>) : [];
@@ -211,6 +246,9 @@ function lockSays(me: string, b: Record<string, unknown>): string {
       arts,
       main: DIR,
       branches: branchesNow.filter((x) => x.path && !x.def).map((x) => x.path),
+      trees: branchesNow.filter((x) => x.path).map((x) => ({ path: x.path, name: x.name })),
+      above: aboveOf(me),
+      staged,
       shop: shop(),
       me,
       title: titleOf,
@@ -219,7 +257,33 @@ function lockSays(me: string, b: Record<string, unknown>): string {
   );
   const made = v.created;
   if (made) reshape((w) => W.created(w, made, me)); // the session that writes a new spec holds it
+  if (v.code && !blocked.has(me)) {
+    blocked.set(me, Date.now());
+    broadcast({ type: 'workshop' });
+  }
   return v.deny ? JSON.stringify(L.refused(v.deny)) : '';
+}
+
+// the sessions that were refused a change to the project's code, and when: said on the page for a while
+const blocked = new Map<string, number>();
+const BLOCKED_FOR = 10 * 60_000;
+// the files a commit made in that folder now would take
+function staged(cwd: string): string[] {
+  try {
+    const top = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], {
+      encoding: 'utf8',
+      timeout: 4000,
+    }).trim();
+    return execFileSync('git', ['-C', cwd, 'diff', '--cached', '--name-only', '-z'], {
+      encoding: 'utf8',
+      timeout: 4000,
+    })
+      .split('\0')
+      .filter(Boolean)
+      .map((f) => L.real(path.join(top, f)));
+  } catch {
+    return [];
+  }
 }
 
 // Who is calling. The page holds a word no session was given: a gesture that
@@ -267,7 +331,11 @@ function settle(askId: string, yes: boolean): boolean {
   const [a] = asks.splice(i, 1);
   // the spec may have moved or gone since it was asked for: finished text is given to nobody
   if (a.kind === 'spec' && !W.specsIn(DIR).some((s) => s.name === a.what && s.group.held)) yes = false;
-  if (yes) reshape((w) => (a.kind === 'spec' ? W.pass(w, a.what, a.by) : W.give(w, a.what, a.by)));
+  if (yes)
+    reshape(
+      (w) => (a.kind === 'spec' ? W.handed(w, a.what, a.by, W.PERSON) : W.give(w, a.what, a.by)),
+      'the person passed it on'
+    );
   else broadcast({ type: 'workshop' });
   for (const tell of a.waiting) tell(yes);
   return true;
@@ -325,13 +393,17 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
     const theirs = await part.says?.(me, todo, said, app);
     if (theirs !== undefined) return theirs;
   }
+  seeSpecs();
   const w = shop();
   const specs = W.specsIn(DIR);
   const quoted = (id: string) => `"${titleOf(id)}"`;
+  const pct = (name: string) => (w.specs[name]?.progress === undefined ? '' : `, ${w.specs[name].progress}%`);
   const spec = (name: string) => {
     const s = specs.find((x) => x.name === name);
-    return s ? `${name} (${s.group.name})` : `${name} (its file is gone)`;
+    return s ? `${name} (${s.group.name}${pct(name)})` : `${name} (its file is gone)`;
   };
+  // where the command was run: the branch a spec started there is built on
+  const here = holding(L.real(q.get('cwd') || '')) ?? branchOf(me);
   if (todo === 'status') {
     const arts = artNow();
     const art = (key: string) => {
@@ -344,6 +416,10 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
     return [
       `You are ${quoted(me)}.`,
       mine.holds.length ? `You hold:\n${list(mine.holds, spec)}` : 'You hold no spec.',
+      ...(mine.overrides.length
+        ? [`Open for you to change the text of, under an override:\n${list(mine.overrides, spec)}`]
+        : []),
+      codeSays(me, here),
       ...(mine.reads.length
         ? [
             `You can read, not write:\n${list(mine.reads, (n) => {
@@ -401,25 +477,90 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
         const readers = w.specs[s.name]?.readers ?? [];
         return [
           `${s.file} (${s.group.name}): `,
-          !s.group.held
-            ? 'no session edits it; every session can read it'
-            : h
-              ? `held by ${quoted(h)}`
-              : 'held by nobody',
-          s.group.held && readers.length ? `; ${readers.map(quoted).join(', ')} can read it` : '',
+          !s.group.held ? 'no session holds it' : h ? `held by ${quoted(h)}` : 'held by nobody',
           h === me ? ' (that is you)' : '',
+          s.group.open
+            ? '; every session can read it'
+            : readers.length
+              ? `; ${readers.map(quoted).join(', ')} can read it`
+              : '',
+          pct(s.name),
+          w.specs[s.name]?.branch && s.group.key !== 'done'
+            ? `; built on the branch ${w.specs[s.name].branch}`
+            : '',
         ].join('');
       })
       .join('\n');
   }
-  if (todo !== 'take') return `workshop: no such request: ${todo}. Run "workshop help".`;
+  if (!['take', 'move', 'progress', 'override', 'branch'].includes(todo))
+    return `workshop: no such request: ${todo}. Run "workshop help".`;
   if (!found.length)
     return `Refused. No spec is called ${said}. The specs: ${specs.map((s) => s.name).join(', ') || 'none yet'}`;
   if (found.length > 1)
     return `Refused. More than one spec fits ${said}: ${found.map((s) => s.file).join(', ')}. Name one.`;
   const [s] = found;
+  const more = (q.get('more') || '').trim();
+  if (todo === 'move') {
+    const to = W.groupCalled(more);
+    if (!to)
+      return `workshop: say which status. For example: workshop move ${s.name} ${W.WORD.todo}. The statuses: ${Object.values(W.WORD).join(', ')}`;
+    const no = await moveSpec(s, to, me, { branch: here });
+    if (no) return no;
+    const now = W.specsIn(DIR).find((x) => x.name === s.name);
+    const mine = W.holderOf(shop(), s.name) === me;
+    return [
+      `Moved. ${s.name} is ${to.name} now, at ${now?.file ?? path.join(DIR, to.folder, s.name)}.`,
+      to.key === 'doing' ? `It is built on the branch ${here.name}: you can change code there now.` : '',
+      to.key === 'wip' && mine ? 'You hold it and can edit it freely.' : '',
+      to.key === 'todo' ? `Its text is agreed: to change it, run: workshop override ${s.name} "<why>"` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
+  if (todo === 'progress') {
+    const n = /^\d{1,3}%?$/.test(more) ? Number(more.replace('%', '')) : NaN;
+    const no = W.mayProgress(w, me, s, n, titleOf);
+    if (no) return no;
+    reshape((x) => W.setProgress(x, s.name, n));
+    return `${s.name} is at ${n}%.${n === 100 ? ` When its pull request is open, run: workshop move ${s.name} ${W.WORD.staging}` : ''}`;
+  }
+  if (todo === 'override') {
+    if (more === 'done')
+      return closeOverride(s.name, me)
+        ? `Closed. ${s.name} is no longer open for you to change.`
+        : `You had no override open on ${s.name}.`;
+    const no = W.mayOverride(w, me, s, more);
+    if (no) return no;
+    const h = W.holderOf(w, s.name);
+    reshape((x) => {
+      W.override(x, s.name, me, more);
+      if (h && h !== me)
+        W.note(
+          x,
+          h,
+          `"${titleOf(me)}" is changing the text of ${s.name}, which you hold, under an override: ${more}. Read it again before you build on.`
+        );
+    });
+    return `Open. You can change the text of ${s.file} until this turn ends, or until you run: workshop override ${s.name} done. An override is for the spec's text only: it moves nothing, sets no percent and unlocks no code.${s.group.key === 'doing' && h === me ? ' If what is to be built changed, set the percent again.' : ''}`;
+  }
+  if (todo === 'branch') {
+    if (W.holderOf(w, s.name) !== me)
+      return (
+        W.mayMoveBy(w, s.name, me, titleOf) ||
+        `Refused. You do not hold ${s.name}. To hold it, run: workshop take ${s.name}`
+      );
+    if (s.group.key !== 'doing')
+      return `Refused. ${s.name} is ${s.group.name}. A spec is built on a branch while it is In progress.`;
+    reshape((x) => void ((x.specs[s.name] ??= { readers: [] }).branch = here.name));
+    return `${s.name} is built on the branch ${here.name} now, in ${here.path}. You can change code there.`;
+  }
   if (W.holderOf(w, s.name) === me) return `You already hold ${s.name}.`;
   if (!s.group.held) return W.refusal(w, me, s, 'write', titleOf);
+  if (!W.holderOf(w, s.name)) {
+    // nobody holds it: it is taken from no one, so nobody is asked
+    reshape((x) => W.handed(x, s.name, me, me));
+    return `You now hold ${s.name}, at ${s.file}. Nobody held it.`;
+  }
   const yes = await raise(me, 'spec', s.name, req);
   if (yes === null)
     return `No answer yet. Nothing changed. The question is still showing in the app; run "workshop" later to see whether you hold ${s.name}.`;
@@ -441,37 +582,251 @@ function lastEditor(name: string): string {
   }
   return lasts[name]?.session ?? '';
 }
-function specRow(s: W.SpecFile, w = shop()) {
+const whoSays = (by: W.Who) =>
+  by === W.PERSON ? 'You' : by === W.OUTSIDE ? 'Outside the app' : by === 'app' ? 'The app' : titleOf(by);
+function specRow(s: W.SpecFile, w = shop(), all = W.specsIn(DIR)) {
   const holder = s.group.held ? W.holderOf(w, s.name) : '';
+  const r = w.specs[s.name];
+  const stray = W.strayed(w, s);
+  const last = r?.history?.at(-1);
+  const lines = unsaidIn(s.file);
   return {
     name: s.name,
     group: s.group.key,
     file: s.file,
-    progress: s.progress,
+    ...(r?.progress === undefined || s.group.key === 'wip' ? {} : { progress: r.progress }),
     holder,
-    readers: s.group.held ? (w.specs[s.name]?.readers ?? []) : [],
+    readers: s.group.held && !s.group.open ? (r?.readers ?? []) : [],
     ...(s.group.held && !holder && lastEditor(s.name) ? { last: lastEditor(s.name) } : {}),
+    ...(r?.branch && s.group.key !== 'done' && s.group.key !== 'wip' ? { branch: r.branch } : {}),
+    // the sessions changing its text under an override, and why
+    ...(r?.overrides?.length ? { overrides: r.overrides.map((o) => ({ by: o.by, why: o.why })) } : {}),
+    // every status it may go to from here, and why not for the others
+    moves: Object.fromEntries(
+      W.GROUPS.filter((g) => g.key !== s.group.key).map((g) => [
+        g.key,
+        mayGo(s, g, w).replace(/^Refused\. /, ''),
+      ])
+    ),
+    // a session moved it last: the person is told, and can move it back
+    ...(last?.what === 'move' && W.isSession(last.by) && last.to === s.group.key
+      ? { moved: { by: last.by, from: last.from, at: last.at } }
+      : {}),
+    // what is wrong with it, for the person to see
+    ...(stray ? { stray } : {}),
+    ...(lines ? { says: lines } : {}),
+    ...(all.filter((x) => x.name === s.name).length > 1 ? { twin: true } : {}),
+    ...(uncommitted.has(s.file) ? { uncommitted: true } : {}),
   };
 }
-function workshopNow() {
+// a status or percent line that got into a spec's text past the lock
+const unsaidAt = new Map<string, { m: number; says: string }>();
+function unsaidIn(file: string): string {
+  try {
+    const m = fs.statSync(file).mtimeMs;
+    const had = unsaidAt.get(file);
+    if (had?.m === m) return had.says;
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(2000);
+    const n = fs.readSync(fd, buf, 0, 2000, 0);
+    fs.closeSync(fd);
+    const says = W.saysStatus(buf.toString('utf8', 0, n));
+    unsaidAt.set(file, { m, says });
+    return says;
+  } catch {
+    return '';
+  }
+}
+// Specs moved or changed and not committed yet: the app does not commit, it says so.
+let uncommitted = new Set<string>();
+let uncommittedAt = 0;
+async function lookUncommitted() {
+  if (Date.now() - uncommittedAt < 4000) return;
+  uncommittedAt = Date.now();
+  const out = await git(
+    DIR,
+    'status',
+    '--porcelain',
+    '-z',
+    '--untracked-files=all',
+    '--',
+    ...W.GROUPS.map((g) => g.folder)
+  ).catch(() => null);
+  if (out === null) return;
+  const before = [...uncommitted].sort().join('\n');
+  uncommitted = new Set(
+    out
+      .split('\0')
+      .filter((l) => l.length > 3 && !l.startsWith('D') && l[1] !== 'D')
+      .map((l) => path.join(DIR, l.slice(3)))
+  );
+  if ([...uncommitted].sort().join('\n') !== before) broadcast({ type: 'workshop' });
+}
+// The app looks at where every spec is: one moved outside it is taken as moved where the
+// table allows that, and marked where it does not.
+function see(w: W.Workshop, specs: W.SpecFile[]) {
+  W.seen(w, specs);
+  // a spec started before the app remembered branches is built where its session works
+  for (const s of specs) {
+    const r = w.specs[s.name];
+    if (s.group.key === 'doing' && r?.holder && r.branch === undefined) r.branch = branchOf(r.holder).name;
+  }
+}
+function seeSpecs() {
+  const specs = W.specsIn(DIR);
   const w = shop();
+  const before = JSON.stringify(w.specs);
+  see(w, specs);
+  if (JSON.stringify(w.specs) === before) return;
+  save((s) => {
+    const now = W.read(s.workshop?.[DIR]);
+    see(now, specs);
+    (s.workshop ??= {})[DIR] = now;
+  });
+}
+function workshopNow() {
+  seeSpecs();
+  void lookUncommitted();
+  const w = shop();
+  const specs = W.specsIn(DIR);
   return {
     groups: W.GROUPS,
-    specs: W.specsIn(DIR).map((s) => specRow(s, w)),
+    specs: specs.map((s) => specRow(s, w, specs)),
     artifacts: artNow(),
     merged: w.merged,
     merging: mergeNow(),
     asks: asks.map(asked),
+    free: w.free,
+    blocked: [...blocked]
+      .filter(([id, at]) => Date.now() - at < BLOCKED_FOR && !codeOf(id, w, specs))
+      .map(([id]) => id),
+    // each session: may it change code now, and under which spec
+    code: Object.fromEntries(list().map((x) => [x.id, codeOf(x.id, w, specs)])),
   };
 }
-// The person moved a spec to another status: its file goes to that folder.
-function moveSpec(s: W.SpecFile, to: W.Group) {
-  if (s.group.key === to.key) return;
+// the spec a session is building, if it may change code now ('': a free hand)
+function codeOf(id: string, w = shop(), specs = W.specsIn(DIR)): { spec: string; branch: string } | null {
+  if (w.free.includes(id)) return { spec: '', branch: '' };
+  const builders = [id, ...aboveOf(id)];
+  const s = specs.find((x) => x.group.key === 'doing' && builders.includes(W.holderOf(w, x.name)));
+  return s ? { spec: s.name, branch: w.specs[s.name]?.branch ?? '' } : null;
+}
+function codeSays(me: string, here: Branch): string {
+  const w = shop();
+  const no = W.mayBuild(w, me, here.name, aboveOf(me), W.specsIn(DIR), titleOf);
+  const c = codeOf(me, w);
+  if (!no)
+    return c?.spec
+      ? `You can change code on the branch ${here.name}, under ${c.spec}.`
+      : 'You can change code: the person gave you a free hand.';
+  return `You cannot change code here. ${no.replace(/^Refused\. /, '')}`;
+}
+
+// ---------- the one move ----------
+// Every change of a spec's status goes through here: the person's drag, the
+// Status list, starting a spec with a session, and a session's own command.
+// What the table needs is looked up at this moment; nothing watches.
+function mayGo(
+  s: W.SpecFile,
+  to: W.Group,
+  w = shop(),
+  more: { holder?: string; branch?: Branch; pr?: W.Facts['pr']; hint?: boolean } = {}
+) {
+  const r = w.specs[s.name];
+  const branch =
+    more.branch ??
+    branchesNow.find((b) => b.name === r?.branch && b.path) ??
+    (r?.holder ? branchOf(r.holder) : undefined);
+  return W.mayMove(
+    s.name,
+    s.group,
+    to,
+    {
+      progress: r?.progress,
+      holder: more.holder ?? r?.holder,
+      branch: branch?.path ? branch.name : undefined,
+      pr: more.pr ?? 'none',
+    },
+    more.hint ?? false
+  );
+}
+// the pull request of a branch, as GitHub has it: asked only for a move to Completed
+function prOf(branch: string): Promise<W.Facts['pr']> {
+  const def = branchesNow.find((b) => b.def)?.name;
+  if (!branch || branch === def) return Promise.resolve('none');
+  return new Promise((done) =>
+    execFile(
+      'gh',
+      ['pr', 'list', '--head', branch, '--state', 'all', '--json', 'state', '--limit', '20'],
+      { cwd: DIR, timeout: 8000 },
+      (e, out) => {
+        let states: string[] = [];
+        try {
+          states = e ? [] : (JSON.parse(out) as { state: string }[]).map((x) => x.state);
+        } catch {
+          /* no answer: the project is taken to have no pull requests */
+        }
+        done(states.includes('OPEN') ? 'open' : states.includes('MERGED') ? 'merged' : 'none');
+      }
+    )
+  );
+}
+// `by`: the person, or the session that asks. `holder`: the session the person
+// starts it with. `branch`: where a session ran the command. Nothing when it
+// moved, else why it did not, in words.
+async function moveSpec(
+  s: W.SpecFile,
+  to: W.Group,
+  by: W.Who,
+  more: { holder?: string; branch?: Branch } = {}
+): Promise<string> {
+  const w = shop();
+  const mine = W.isSession(by) ? W.mayMoveBy(w, s.name, by, titleOf) : '';
+  if (mine) return mine;
+  // who would build it: the session named, the one that has it, or the session asking
+  const holder = more.holder ?? (W.holderOf(w, s.name) || (W.isSession(by) ? by : ''));
+  const branch = to.key === 'doing' ? (more.branch ?? (holder ? branchOf(holder) : undefined)) : undefined;
+  const needs = W.rule(s.group.key, to.key);
+  const pr = 'merged' in needs && needs.merged ? await prOf(w.specs[s.name]?.branch ?? '') : 'none';
+  const no = mayGo(s, to, w, { holder, branch, pr, hint: W.isSession(by) });
+  if (no) return no;
   const there = path.join(DIR, to.folder, s.name);
-  if (fs.existsSync(there)) throw new Error(`${to.name} already has a spec called ${s.name}`);
+  if (fs.existsSync(there)) return `Refused. ${to.name} already has a spec called ${s.name}.`;
   fs.mkdirSync(path.dirname(there), { recursive: true });
   fs.renameSync(s.file, there);
-  reshape((w) => W.moved(w, s.name, to));
+  try {
+    reshape(
+      (x) =>
+        W.move(x, s.name, s.group.key, to.key, by, {
+          ...(more.holder ? { holder: more.holder } : {}),
+          ...(branch ? { branch: branch.name } : {}),
+        }),
+      to.key === 'done'
+        ? 'it is Completed'
+        : `${W.isSession(by) ? `"${titleOf(by)}"` : 'the person'} started it with another session`
+    );
+  } catch (e) {
+    fs.renameSync(there, s.file); // all of the move, or none of it
+    throw e;
+  }
+  uncommittedAt = 0;
+  return '';
+}
+function closeOverride(name: string, session: string): boolean {
+  let had = false;
+  reshape((w) => (had = W.overrideDone(w, name, session)));
+  return had;
+}
+// Once, when the app starts: the percent an older spec carries in its text is read into the
+// app's records and taken out of the file. A Draft has none.
+function migrateProgress() {
+  for (const s of W.specsIn(DIR)) {
+    const text = fs.readFileSync(s.file, 'utf8');
+    const percent = W.progressOf(text);
+    if (percent === undefined) continue;
+    reshape((w) => W.migrated(w, s.name, s.group.key, percent));
+    fs.writeFileSync(s.file, W.withoutProgress(text));
+  }
 }
 
 // ---------- the list ----------
@@ -875,7 +1230,17 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       const name = new URL(req.url || '/', 'http://localhost').searchParams.get('name');
       const s = W.specsIn(DIR).find((x) => x.name === name);
       if (!s) return json(res, 404, { error: 'that spec is gone' });
-      return json(res, 200, { ...specRow(s), text: fs.readFileSync(s.file, 'utf8') });
+      return json(res, 200, {
+        ...specRow(s),
+        text: fs.readFileSync(s.file, 'utf8'),
+        history: (shop().specs[s.name]?.history ?? []).map((e) => ({
+          ...e,
+          who: whoSays(e.by),
+          ...(e.from ? { fromName: W.groupOf(e.from)?.name } : {}),
+          ...(e.to ? { toName: W.groupOf(e.to)?.name } : {}),
+          ...(e.session ? { to_who: titleOf(e.session) } : {}),
+        })),
+      });
     }
     if (p === '/api/workshop/session') {
       // a session's own command: it says who it is with the word its CLI was started with
@@ -942,25 +1307,61 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       reshape((w) => (p.endsWith('share') ? W.share(w, key, b.on !== false) : W.give(w, key, to)));
       return json(res, 200, { ok: true });
     }
+    if (p === '/api/workshop/free') {
+      // a free hand: this session changes the project with no spec. The person's to give, and to take back.
+      if (!isId(b.session)) return json(res, 400, { error: 'no session named' });
+      const to = b.session;
+      reshape((w) => W.setFree(w, to, b.on !== false));
+      return json(res, 200, { ok: true });
+    }
     const spec = W.specsIn(DIR).find((s) => s.name === str(b.spec));
     if (!spec) return json(res, 404, { error: 'that spec is gone' });
+    const refused = (no: string) => json(res, 409, { error: no.replace(/^Refused\. /, '') });
     if (p === '/api/workshop/move') {
       const to = W.groupOf(str(b.group));
       if (!to) return json(res, 400, { error: 'no such status' });
-      moveSpec(spec, to);
+      const no = await moveSpec(spec, to, W.PERSON);
+      return no ? refused(no) : json(res, 200, { ok: true });
+    }
+    if (p === '/api/workshop/back') {
+      // moved outside the app to where the table does not let it go: back where the app last saw it
+      const stray = W.strayed(shop(), spec);
+      const from = stray && W.groupOf(stray.from);
+      if (!from) return json(res, 409, { error: 'it is where it may be' });
+      const there = path.join(DIR, from.folder, spec.name);
+      if (fs.existsSync(there)) return refused(`${from.name} already has a spec called ${spec.name}.`);
+      fs.mkdirSync(path.dirname(there), { recursive: true });
+      fs.renameSync(spec.file, there);
+      reshape((w) => W.putBack(w, spec.name));
       return json(res, 200, { ok: true });
+    }
+    if (p === '/api/workshop/rename') {
+      // by the app, so that it keeps its session, its percent and its history
+      const base = str(b.to).trim().replace(/\.md$/i, '');
+      if (!/^[\w][\w .-]{0,80}$/.test(base))
+        return json(res, 400, { error: 'a spec is named with letters, numbers, dots, dashes and spaces' });
+      const name = path.posix.join(path.posix.dirname(spec.name), `${base}.md`);
+      if (name === spec.name) return json(res, 200, { ok: true });
+      if (W.specsIn(DIR).some((x) => x.name === name))
+        return refused(`There is a spec called ${name} already.`);
+      fs.renameSync(spec.file, path.join(DIR, spec.group.folder, name));
+      reshape((w) => W.renamed(w, spec.name, name));
+      return json(res, 200, { ok: true, name });
     }
     const who = isId(b.session) ? b.session : '';
     if (!who) return json(res, 400, { error: 'no session named' });
     if (p === '/api/workshop/pass') {
-      // a finished spec waiting to be built starts with this: it becomes In progress, and held
+      // a spec waiting to be built starts with this: it becomes In progress, built by this session
       if (spec.group.key === 'done') return json(res, 409, { error: 'a Completed spec stays as it is' });
-      if (spec.group.key === 'todo') moveSpec(spec, W.groupOf('doing')!);
-      reshape((w) => W.pass(w, spec.name, who));
+      if (spec.group.key === 'todo') {
+        const no = await moveSpec(spec, W.groupOf('doing')!, W.PERSON, { holder: who });
+        return no ? refused(no) : json(res, 200, { ok: true });
+      }
+      reshape((w) => W.handed(w, spec.name, who, W.PERSON), 'the person passed it on');
       return json(res, 200, { ok: true });
     }
     if (p === '/api/workshop/read') {
-      if (!spec.group.held) return json(res, 409, { error: 'every session can read it already' });
+      if (spec.group.open) return json(res, 409, { error: 'every session can read it already' });
       reshape((w) => (b.on === false ? W.stopReading(w, spec.name, who) : W.letRead(w, spec.name, who)));
       return json(res, 200, { ok: true });
     }
@@ -1444,4 +1845,5 @@ const PARTS: Part[] = [shared, merge, search];
 clipPrograms();
 writeGuide();
 writeLock();
+migrateProgress();
 listen(Number(process.env.PORT || 4400));

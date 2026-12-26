@@ -19,6 +19,7 @@ const held = () => {
   return w;
 };
 const readersOf = (w: W.Workshop, name = 'altitude-hold.md') => w.specs[name]?.readers ?? [];
+const NONE = { holds: [], reads: [], overrides: [], owns: [], shared: [], merged: [], free: false };
 
 // ---------- where specs are ----------
 test('a spec is placed by its status folder and named by its path inside it', () => {
@@ -56,6 +57,24 @@ test('other files of a branch folder, and the main checkout, are not stray copie
   assert.equal(W.strayCopy([], '/p/WIP_specs/a.md'), '');
 });
 
+test('a status is found by what a session types for it', () => {
+  const called = (said: string) => W.groupCalled(said)?.key;
+  assert.equal(called('draft'), 'wip');
+  assert.equal(called('todo'), 'todo');
+  assert.equal(called('To do'), 'todo');
+  assert.equal(called('to-do'), 'todo');
+  assert.equal(called('in-progress'), 'doing');
+  assert.equal(called('In progress'), 'doing');
+  assert.equal(called('in_progress_specs'), 'doing');
+  assert.equal(called('staging'), 'staging');
+  assert.equal(called('completed'), 'done');
+  assert.equal(called('complete'), 'done');
+  assert.equal(called('done'), 'done');
+  assert.equal(called('later'), undefined);
+  assert.equal(called(''), undefined);
+  for (const g of W.GROUPS) assert.equal(called(W.WORD[g.key]), g.key);
+});
+
 test('progress is read from a line near the top of the file', () => {
   assert.equal(W.progressOf('# Altitude hold\n\nprogress: 40\n'), 40);
   assert.equal(W.progressOf('Progress: 7%'), 7);
@@ -68,6 +87,22 @@ test('progress is not taken from prose, from a non-number or from far down the f
   assert.equal(W.progressOf('the progress: 40 of it'), undefined);
   assert.equal(W.progressOf('progress: most'), undefined);
   assert.equal(W.progressOf('\n'.repeat(30) + 'progress: 40'), undefined);
+});
+
+test('a status or a percent line near the top of a spec is found, and prose is not', () => {
+  assert.equal(W.saysStatus('# A\n\nstatus: draft\n'), 'status');
+  assert.equal(W.saysStatus('Status: In progress\nprogress: 40'), 'status');
+  assert.equal(W.saysStatus('# A\nprogress: 40%\n'), 'progress');
+  assert.equal(W.saysStatus('# A\n\nIts status: unknown. The progress: slow.'), '');
+  assert.equal(W.saysStatus('\n'.repeat(30) + 'status: draft'), '');
+  assert.equal(W.saysStatus('status:'), '');
+});
+
+test('the percent line is taken out of a spec and the rest is left as it was', () => {
+  assert.equal(W.withoutProgress('# A\n\nprogress: 40\n\nText.\n'), '# A\n\nText.\n');
+  assert.equal(W.withoutProgress('progress: 40\n# A\n'), '# A\n');
+  assert.equal(W.withoutProgress('# A\nprogress: 40\nText.'), '# A\nText.');
+  assert.equal(W.withoutProgress('# A\n\nText.\n'), '# A\n\nText.\n');
 });
 
 test('the specs of a folder are its .md files, by status, and are found by what a session types', (t) => {
@@ -87,12 +122,12 @@ test('the specs of a folder are its .md files, by status, and are found by what 
 
   const all = W.specsIn(main);
   assert.deepEqual(
-    all.map((s) => [s.group.key, s.name, s.progress]),
+    all.map((s) => [s.group.key, s.name]),
     [
-      ['wip', 'altitude-hold.md', 40],
-      ['wip', 'radio/link.md', undefined],
-      ['todo', 'link.md', undefined],
-      ['done', 'frame.md', undefined],
+      ['wip', 'altitude-hold.md'],
+      ['wip', 'radio/link.md'],
+      ['todo', 'link.md'],
+      ['done', 'frame.md'],
     ]
   );
 
@@ -130,17 +165,30 @@ test('partial saved state keeps what it has and gains what it lacks', () => {
   assert.equal(W.holderOf(w, 'a.md'), 'A');
   assert.deepEqual(w.artifacts, {});
   assert.deepEqual(w.merged, {});
+  assert.deepEqual(w.free, []);
+  assert.deepEqual(w.notes, {});
   assert.equal(w.v, W.VERSION);
 });
 
 // ---------- who may do what ----------
-test('the holder writes, a reader reads, and a session with nothing gets nothing', () => {
+test('the holder writes its Draft, a reader reads, and a session with nothing gets nothing', () => {
   const w = held();
   assert.equal(W.access(w, 'A', at('wip')), 'write');
   assert.equal(W.access(w, 'R', at('wip')), 'read');
   assert.equal(W.access(w, 'N', at('wip')), 'none');
-  assert.equal(W.access(w, 'A', at('doing')), 'write');
-  assert.equal(W.access(w, 'A', at('staging')), 'write');
+});
+
+test('from To do on a spec is agreed: its holder reads it and does not write it', () => {
+  const w = held();
+  for (const key of ['todo', 'doing', 'staging'] as const) {
+    assert.equal(W.access(w, 'A', at(key)), 'read', key);
+    const said = W.refusal(w, 'A', at(key), 'write', title);
+    assert.match(said, /^Refused\. altitude-hold\.md is .*its text is agreed/, key);
+    assert.match(said, /workshop override altitude-hold\.md "<why>"/, key);
+  }
+  assert.equal(W.access(w, 'R', at('doing')), 'read');
+  assert.equal(W.access(w, 'N', at('doing')), 'none');
+  assert.equal(W.access(w, 'N', at('staging')), 'none');
 });
 
 test('nobody has access to a spec that was never given to anyone', () => {
@@ -163,10 +211,10 @@ test('what is allowed is not refused', () => {
   assert.equal(W.refusal(w, 'N', at('done'), 'read', title), '');
 });
 
-test('a reader that writes is told it can only read, who holds the spec and how to ask', () => {
+test('a reader that writes is told who holds the spec, and the two ways there are', () => {
   const said = W.refusal(held(), 'R', at('wip'), 'write', title);
-  assert.match(said, /^Refused\. You can read altitude-hold\.md but not write it\./);
-  assert.match(said, /"Session A" holds it/);
+  assert.match(said, /^Refused\. The session "Session A" holds altitude-hold\.md\./);
+  assert.match(said, /workshop override altitude-hold\.md "<why>"/);
   assert.match(said, /workshop take altitude-hold\.md/);
 });
 
@@ -186,12 +234,15 @@ test('an unheld spec is refused with the news that nobody holds it', () => {
   }
 });
 
-test('writing a To do or Completed spec is refused without offering a take-over', () => {
-  const todo = W.refusal(held(), 'A', at('todo'), 'write', title);
-  assert.match(todo, /^Refused\. .*To do/);
-  const done = W.refusal(held(), 'A', at('done'), 'write', title);
-  assert.match(done, /^Refused\. .*Completed/);
-  for (const said of [todo, done]) assert.doesNotMatch(said, /workshop take/);
+test('writing a Completed spec is refused with the override and what it is not for', () => {
+  for (const who of ['A', 'N']) {
+    const done = W.refusal(held(), who, at('done'), 'write', title);
+    assert.match(done, /^Refused\. altitude-hold\.md is Completed\./);
+    assert.match(done, /workshop override altitude-hold\.md "<why>"/);
+    assert.match(done, /changes the text only/);
+    assert.match(done, /new work is a new spec/);
+    assert.doesNotMatch(done, /workshop take/);
+  }
 });
 
 test('a new spec may be created in WIP_specs and nowhere else', () => {
@@ -247,27 +298,38 @@ test('the session that creates a spec holds it, unless someone already does', ()
   assert.equal(W.access(w, 'B', at('wip', 'new.md')), 'none');
 });
 
-test('a spec moved between held statuses keeps who it had', () => {
+test('a spec keeps its session and its readers from Draft to Staging, through To do', () => {
   const w = held();
-  W.moved(w, 'altitude-hold.md', at('doing').group);
-  W.moved(w, 'altitude-hold.md', at('staging').group);
-  assert.deepEqual(w, held());
+  const path = ['wip', 'todo', 'doing', 'staging', 'doing', 'todo', 'wip', 'todo'] as const;
+  path.slice(1).forEach((to, i) => {
+    W.move(w, 'altitude-hold.md', path[i], to, W.PERSON, { branch: 'hover' });
+    if (to === 'doing') W.setProgress(w, 'altitude-hold.md', 100);
+    assert.equal(W.holderOf(w, 'altitude-hold.md'), 'A', to);
+    assert.deepEqual(readersOf(w), ['R'], to);
+  });
 });
 
-test('a spec moved to To do or Completed has no holder and no readers left', () => {
-  for (const key of ['todo', 'done'] as const) {
-    const w = held();
-    W.moved(w, 'altitude-hold.md', at(key).group);
-    assert.equal(W.holderOf(w, 'altitude-hold.md'), '');
-    assert.equal(W.access(w, 'R', at('doing')), 'none');
-  }
+test('a Completed spec has no holder and no readers left, and stays at 100', () => {
+  const w = held();
+  W.setProgress(w, 'altitude-hold.md', 100);
+  W.move(w, 'altitude-hold.md', 'staging', 'done', W.PERSON);
+  assert.equal(W.holderOf(w, 'altitude-hold.md'), '');
+  assert.deepEqual(readersOf(w), []);
+  assert.equal(W.progressIn(w, 'altitude-hold.md'), 100);
 });
 
-test('a renamed spec keeps its holder and readers under the new name', () => {
+test('a renamed spec keeps its holder, readers, percent and history under the new name', () => {
   const w = held();
+  W.move(w, 'altitude-hold.md', 'todo', 'doing', 'A', { branch: 'hover' });
+  W.setProgress(w, 'altitude-hold.md', 40);
   W.renamed(w, 'altitude-hold.md', 'hover.md');
   assert.equal(W.holderOf(w, 'hover.md'), 'A');
   assert.deepEqual(readersOf(w, 'hover.md'), ['R']);
+  assert.equal(W.progressIn(w, 'hover.md'), 40);
+  assert.deepEqual(
+    w.specs['hover.md'].history?.map((e) => e.what),
+    ['move', 'rename']
+  );
   assert.equal(W.holderOf(w, 'altitude-hold.md'), '');
 });
 
@@ -305,11 +367,13 @@ test('merging A into B gives B all that A had, and what was merged into A before
   assert.deepEqual(W.holdings(w, 'B'), {
     holds: ['held.md'],
     reads: ['read.md'],
+    overrides: [],
     owns: ['art'],
     shared: [],
     merged: ['Y', 'Z', 'A'],
+    free: false,
   });
-  assert.deepEqual(W.holdings(w, 'A'), { holds: [], reads: [], owns: [], shared: [], merged: [] });
+  assert.deepEqual(W.holdings(w, 'A'), NONE);
 });
 
 test('after a merge the holder is not also a reader, whichever of the two held the spec', () => {
@@ -338,8 +402,38 @@ test('a compacted copy has all that the session it replaced had', () => {
   const had = W.holdings(w, 'A');
   W.replaced(w, 'A', 'A2');
   assert.deepEqual(W.holdings(w, 'A2'), had);
-  assert.deepEqual(W.holdings(w, 'A'), { holds: [], reads: [], owns: [], shared: [], merged: [] });
+  assert.deepEqual(W.holdings(w, 'A'), NONE);
   assert.deepEqual(readersOf(w), ['R']);
+});
+
+test('a compacted copy holds the spec the session had, whatever its status', () => {
+  const path = ['wip', 'todo', 'doing', 'staging'] as const;
+  path.forEach((key, i) => {
+    const w = held();
+    for (let n = 0; n < i; n++) {
+      W.move(w, 'altitude-hold.md', path[n], path[n + 1], 'A', { branch: 'hover' });
+      W.setProgress(w, 'altitude-hold.md', 100);
+    }
+    W.replaced(w, 'A', 'A2');
+    assert.equal(W.holderOf(w, 'altitude-hold.md'), 'A2', key);
+    assert.equal(W.access(w, 'A2', at(key)), key === 'wip' ? 'write' : 'read', key);
+    assert.equal(W.mayMoveBy(w, 'altitude-hold.md', 'A2', title), '', key);
+    W.replaced(w, 'A2', 'A'); // the compact is taken back
+    assert.equal(W.holderOf(w, 'altitude-hold.md'), 'A', key);
+  });
+});
+
+test('a compacted copy keeps the override, the free hand and what the session was to be told', () => {
+  const w = held();
+  W.override(w, 'other.md', 'A', 'a link is dead');
+  W.setFree(w, 'A', true);
+  W.note(w, 'A', 'You no longer hold x.md.');
+  W.replaced(w, 'A', 'A2');
+  assert.equal(W.overriding(w, 'A2', 'other.md'), true);
+  assert.equal(W.overriding(w, 'A', 'other.md'), false);
+  assert.deepEqual(w.free, ['A2']);
+  assert.deepEqual(W.notesFor(w, 'A2'), ['You no longer hold x.md.']);
+  assert.deepEqual(W.notesFor(w, 'A2'), []); // told once
 });
 
 test('a deleted session leaves its specs unheld, and its reading and owning end', () => {
@@ -353,7 +447,7 @@ test('a deleted session leaves its specs unheld, and its reading and owning end'
   W.gone(w, 'Z');
   assert.equal(W.holderOf(w, 'altitude-hold.md'), '');
   assert.deepEqual(readersOf(w), ['R']); // the readers stay
-  assert.deepEqual(W.holdings(w, 'A'), { holds: [], reads: [], owns: [], shared: [], merged: [] });
+  assert.deepEqual(W.holdings(w, 'A'), NONE);
   assert.equal(W.owns(w, 'B', 'art'), true);
   assert.deepEqual(W.holdings(w, 'B').merged, []);
 });
@@ -367,12 +461,427 @@ test('holdings lists only what the session itself has, with the shared artifacts
   assert.deepEqual(W.holdings(w, 'R'), {
     holds: ['mine.md'],
     reads: ['altitude-hold.md'],
+    overrides: [],
     owns: ['art'],
     shared: ['all'],
     merged: [],
+    free: false,
   });
 });
 
 test('the guide has the folder filled in wherever it is named', () => {
   assert.equal(W.guideFor('{{main}}/a {{main}}/b', '/p'), '/p/a /p/b');
+});
+
+// ---------- the moves there are ----------
+const SPEC = 'altitude-hold.md';
+const KEYS = ['wip', 'todo', 'doing', 'staging', 'done'] as const;
+// every fact in its favour: built, merged, with a session and a branch
+const READY: W.Facts = { progress: 100, holder: 'A', branch: 'hover', pr: 'merged' };
+const may = (from: W.Key, to: W.Key, facts: W.Facts = READY) =>
+  W.mayMove(SPEC, at(from).group, at(to).group, facts);
+
+test('the table: every move from every status, with every fact in its favour', () => {
+  const OK = '';
+  const table: Record<W.Key, Partial<Record<W.Key, RegExp | ''>>> = {
+    wip: {
+      todo: OK,
+      doing: /agreed in To do first/,
+      staging: /agreed in To do first/,
+      done: /agreed in To do first/,
+    },
+    todo: { wip: OK, doing: OK, staging: /has not been built/, done: /has not been built/ },
+    doing: { wip: OK, todo: OK, staging: OK, done: OK },
+    staging: { wip: OK, todo: OK, doing: OK, done: OK },
+    done: {
+      wip: /Completed stays/,
+      todo: /Completed stays/,
+      doing: /Completed stays/,
+      staging: /Completed stays/,
+    },
+  };
+  for (const from of KEYS)
+    for (const to of KEYS) {
+      if (from === to) continue;
+      const want = table[from][to];
+      assert.notEqual(want, undefined, `${from} to ${to} is in the table`);
+      if (want === '') assert.equal(may(from, to), '', `${from} to ${to}`);
+      else {
+        assert.match(may(from, to), want!, `${from} to ${to}`);
+        assert.match(may(from, to), /^Refused\./, `${from} to ${to}`);
+      }
+    }
+});
+
+test('a move to where the spec is already is no move', () => {
+  for (const key of KEYS) assert.match(may(key, key), /already/);
+});
+
+test('a spec is Completed only at 100, from In progress and from Staging', () => {
+  for (const from of ['doing', 'staging'] as const) {
+    assert.match(
+      may(from, 'done', { ...READY, progress: 80 }),
+      /^Refused\. altitude-hold\.md is at 80%\. A spec is Completed only at 100%/
+    );
+    assert.match(may(from, 'done', { ...READY, progress: undefined }), /has no percent yet/);
+    assert.equal(may(from, 'done', { ...READY, progress: 100 }), '');
+  }
+});
+
+test('a spec is moved to Staging only at 100', () => {
+  const said = may('doing', 'staging', { ...READY, progress: 99 });
+  assert.match(said, /is at 99%\. A spec is moved to Staging only at 100%/);
+  assert.match(said, /workshop progress altitude-hold\.md 100/);
+});
+
+test('a spec whose pull request is open is not Completed; merged, or with none, it is', () => {
+  assert.match(
+    may('staging', 'done', { ...READY, pr: 'open' }),
+    /pull request of altitude-hold\.md is not merged yet/
+  );
+  assert.equal(may('staging', 'done', { ...READY, pr: 'merged' }), '');
+  assert.equal(may('staging', 'done', { ...READY, pr: 'none' }), '');
+  assert.equal(may('doing', 'staging', { ...READY, pr: 'open' }), ''); // Staging is where it waits to be merged
+});
+
+test('a spec is started only with a session to build it, and a branch', () => {
+  assert.match(
+    may('todo', 'doing', { ...READY, holder: '' }),
+    /needs a session to build it\. Run: workshop move/
+  );
+  // the person is told the reason, not a command
+  const person = W.mayMove(SPEC, at('todo').group, at('doing').group, { ...READY, holder: '' }, false);
+  assert.match(person, /needs a session to build it\. Drag it onto a session\.$/);
+  assert.doesNotMatch(
+    W.mayMove(SPEC, at('doing').group, at('done').group, { ...READY, progress: 5 }, false),
+    /workshop/
+  );
+  assert.match(may('todo', 'doing', { ...READY, branch: undefined }), /No branch was found/);
+  assert.equal(may('todo', 'doing', { holder: 'A', branch: '' }), ''); // the main checkout is a branch too
+  assert.equal(may('staging', 'doing', {}), ''); // back from Staging needs nothing
+});
+
+test('the moves that need nothing are made whatever the percent', () => {
+  for (const [from, to] of [
+    ['wip', 'todo'],
+    ['todo', 'wip'],
+    ['doing', 'todo'],
+    ['doing', 'wip'],
+    ['staging', 'doing'],
+    ['staging', 'todo'],
+    ['staging', 'wip'],
+  ] as const)
+    assert.equal(may(from, to, {}), '', `${from} to ${to}`);
+});
+
+test('a session moves the spec it holds and one nobody holds, and not another session’s', () => {
+  const w = held();
+  assert.equal(W.mayMoveBy(w, SPEC, 'A', title), '');
+  assert.equal(W.mayMoveBy(w, 'free.md', 'N', title), '');
+  const said = W.mayMoveBy(w, SPEC, 'N', title);
+  assert.match(
+    said,
+    /^Refused\. The session "Session A" holds altitude-hold\.md, so it is not yours to move/
+  );
+  assert.match(said, /workshop take altitude-hold\.md/);
+});
+
+test('a session that moves a spec nobody holds into Draft or In progress holds it', () => {
+  for (const [from, to] of [
+    ['todo', 'wip'],
+    ['todo', 'doing'],
+  ] as const) {
+    const w = W.empty();
+    W.move(w, SPEC, from, to, 'N', { branch: 'hover' });
+    assert.equal(W.holderOf(w, SPEC), 'N', to);
+  }
+  const w = W.empty();
+  W.move(w, SPEC, 'wip', 'todo', 'N');
+  assert.equal(W.holderOf(w, SPEC), '');
+  W.move(w, SPEC, 'todo', 'wip', W.PERSON);
+  assert.equal(W.holderOf(w, SPEC), ''); // the person moving it gives it to nobody
+});
+
+test('the person starting a spec with another session passes it, and the one that had it reads it', () => {
+  const w = held();
+  W.move(w, SPEC, 'todo', 'doing', W.PERSON, { holder: 'B', branch: 'hover' });
+  assert.equal(W.holderOf(w, SPEC), 'B');
+  assert.deepEqual(readersOf(w), ['R', 'A']);
+  assert.equal(w.specs[SPEC].branch, 'hover');
+});
+
+// ---------- the percent ----------
+test('a spec gets its percent when it is started, and loses it when it goes back to Draft', () => {
+  const w = held();
+  assert.equal(W.progressIn(w, SPEC), undefined);
+  W.move(w, SPEC, 'wip', 'todo', 'A');
+  assert.equal(W.progressIn(w, SPEC), undefined);
+  W.move(w, SPEC, 'todo', 'doing', 'A', { branch: 'hover' });
+  assert.equal(W.progressIn(w, SPEC), 0);
+  W.setProgress(w, SPEC, 40);
+  W.move(w, SPEC, 'doing', 'todo', 'A');
+  assert.equal(W.progressIn(w, SPEC), 40); // paused: kept
+  W.move(w, SPEC, 'todo', 'doing', 'A', { branch: 'hover' });
+  assert.equal(W.progressIn(w, SPEC), 40); // and not started again from nothing
+  W.move(w, SPEC, 'doing', 'wip', 'A');
+  assert.equal(W.progressIn(w, SPEC), undefined);
+  assert.equal(w.specs[SPEC].history?.at(-1)?.progress, 40); // the history keeps what was removed
+});
+
+test('the percent is set by the holder, and only while the spec is In progress', () => {
+  const w = held();
+  assert.equal(W.mayProgress(w, 'A', at('doing'), 40, title), '');
+  assert.equal(W.mayProgress(w, 'A', at('doing'), 0, title), '');
+  assert.equal(W.mayProgress(w, 'A', at('doing'), 100, title), '');
+  assert.match(W.mayProgress(w, 'A', at('wip'), 40, title), /^Refused\. .*a Draft has no percent/);
+  assert.match(
+    W.mayProgress(w, 'A', at('todo'), 40, title),
+    /^Refused\. .*in To do, where its percent does not change/
+  );
+  const staging = W.mayProgress(w, 'A', at('staging'), 40, title);
+  assert.match(staging, /^Refused\. .*in Staging, where its percent does not change/);
+  assert.match(staging, /workshop move altitude-hold\.md in-progress/);
+  assert.match(W.mayProgress(w, 'A', at('done'), 40, title), /^Refused\. .*Completed, at 100%/);
+  assert.match(W.mayProgress(w, 'R', at('doing'), 40, title), /^Refused\. The session "Session A" holds/);
+  assert.match(W.mayProgress(W.empty(), 'N', at('doing'), 40, title), /^Refused\. Nobody holds/);
+  for (const n of [-1, 101, 4.5, NaN])
+    assert.match(W.mayProgress(w, 'A', at('doing'), n, title), /whole number from 0 to 100/);
+});
+
+test('the percent of an older spec is read into the records once, and a Draft has none', () => {
+  const w = W.empty();
+  W.migrated(w, 'a.md', 'doing', 40);
+  W.migrated(w, 'a.md', 'doing', 70); // not twice
+  W.migrated(w, 'b.md', 'wip', 40);
+  W.migrated(w, 'c.md', 'todo', 30);
+  W.migrated(w, 'd.md', 'done', 80);
+  assert.equal(W.progressIn(w, 'a.md'), 40);
+  assert.equal(W.progressIn(w, 'b.md'), undefined);
+  assert.equal(W.progressIn(w, 'c.md'), 30);
+  assert.equal(W.progressIn(w, 'd.md'), 100);
+});
+
+// ---------- an override ----------
+test('an override opens the text of an agreed spec to its holder, with a reason', () => {
+  const w = held();
+  assert.match(W.mayOverride(w, 'A', at('doing'), ''), /^Refused\. An override needs a reason/);
+  assert.match(W.mayOverride(w, 'A', at('doing'), '   '), /^Refused\. An override needs a reason/);
+  assert.equal(W.mayOverride(w, 'A', at('doing'), 'the port changed'), '');
+  W.override(w, SPEC, 'A', 'the port changed', 5);
+  for (const key of ['todo', 'doing', 'staging', 'done'] as const) {
+    assert.equal(W.access(w, 'A', at(key)), 'write', key);
+    assert.equal(W.refusal(w, 'A', at(key), 'write', title), '', key);
+  }
+  assert.deepEqual(w.specs[SPEC].history, [{ at: 5, by: 'A', what: 'override', why: 'the port changed' }]);
+});
+
+test('an override opens a spec that is not the session’s, a Completed one and a Draft included', () => {
+  const w = held();
+  for (const key of KEYS) assert.equal(W.mayOverride(w, 'N', at(key), 'bookkeeping'), '', key);
+  W.override(w, SPEC, 'N', 'bookkeeping');
+  assert.equal(W.access(w, 'N', at('wip')), 'write');
+  assert.equal(W.access(w, 'N', at('done')), 'write');
+  assert.equal(W.access(w, 'R', at('done')), 'read'); // one session's override is not another's
+  assert.equal(W.holderOf(w, SPEC), 'A'); // and it stays its holder's
+});
+
+test('the holder of a Draft needs no override', () => {
+  assert.match(W.mayOverride(held(), 'A', at('wip'), 'why'), /No override is needed/);
+});
+
+test('an override gives the text and nothing else: no move, no percent, no code', () => {
+  const w = held();
+  W.override(w, SPEC, 'N', 'bookkeeping');
+  assert.match(W.mayMoveBy(w, SPEC, 'N', title), /^Refused\. .*not yours to move/);
+  assert.match(W.mayProgress(w, 'N', at('doing'), 50, title), /^Refused\./);
+  const specs = [{ ...at('doing'), file: '/p/in_progress_specs/altitude-hold.md' }];
+  assert.match(W.mayBuild(w, 'N', 'hover', [], specs, title), /^Refused\./);
+});
+
+test('an override closes when the session says so, when its turn ends and when the spec moves', () => {
+  let w = held();
+  W.override(w, SPEC, 'N', 'one');
+  assert.equal(W.overrideDone(w, SPEC, 'N'), true);
+  assert.equal(W.overrideDone(w, SPEC, 'N'), false);
+  assert.equal(W.overriding(w, 'N', SPEC), false);
+
+  W.override(w, SPEC, 'N', 'two');
+  W.override(w, 'other.md', 'N', 'three');
+  W.override(w, SPEC, 'A', 'its own');
+  assert.deepEqual(W.turnEnded(w, 'N').sort(), ['altitude-hold.md', 'other.md']);
+  assert.equal(W.overriding(w, 'N', SPEC), false);
+  assert.equal(W.overriding(w, 'A', SPEC), true); // another session's turn has not ended
+  assert.deepEqual(W.turnEnded(w, 'N'), []);
+
+  w = held();
+  W.override(w, SPEC, 'N', 'four');
+  W.move(w, SPEC, 'wip', 'todo', 'A');
+  assert.equal(W.overriding(w, 'N', SPEC), false);
+});
+
+// ---------- history ----------
+test('every move is a line of the spec’s history: when, who, from where to where, at what percent', () => {
+  const w = held();
+  W.move(w, SPEC, 'wip', 'todo', W.PERSON, { at: 1 });
+  W.move(w, SPEC, 'todo', 'doing', 'A', { at: 2, branch: 'hover' });
+  W.setProgress(w, SPEC, 100);
+  W.move(w, SPEC, 'doing', 'staging', 'A', { at: 3 });
+  assert.deepEqual(w.specs[SPEC].history, [
+    { at: 1, by: 'person', what: 'move', from: 'wip', to: 'todo' },
+    { at: 2, by: 'A', what: 'move', from: 'todo', to: 'doing' },
+    { at: 3, by: 'A', what: 'move', from: 'doing', to: 'staging', progress: 100 },
+  ]);
+  assert.equal(W.isSession('A'), true);
+  for (const by of [W.PERSON, W.OUTSIDE, 'app']) assert.equal(W.isSession(by), false);
+});
+
+// ---------- moves made outside the app ----------
+const files = (...all: [W.Key, string][]): W.SpecFile[] =>
+  all.map(([key, name]) => ({ ...at(key, name), file: `/p/${at(key).group.folder}/${name}` }));
+
+test('a spec found where the table lets it go was moved outside the app, and is taken as moved', () => {
+  const w = held();
+  W.seen(w, files(['wip', SPEC]));
+  W.seen(w, files(['todo', SPEC]), 9);
+  assert.equal(w.specs[SPEC].seen, 'todo');
+  assert.deepEqual(w.specs[SPEC].history, [{ at: 9, by: 'outside', what: 'move', from: 'wip', to: 'todo' }]);
+  assert.equal(W.strayed(w, at('todo')), undefined);
+  assert.equal(W.holderOf(w, SPEC), 'A');
+});
+
+test('a spec found where the table does not let it go is strayed until it is put back', () => {
+  const w = held();
+  W.seen(w, files(['wip', SPEC]));
+  W.seen(w, files(['done', SPEC]));
+  assert.equal(w.specs[SPEC].seen, 'wip'); // not taken as moved
+  assert.deepEqual(W.strayed(w, at('done')), {
+    from: 'wip',
+    why: 'altitude-hold.md is a Draft. A Draft is agreed in To do first.',
+  });
+  assert.equal(W.holderOf(w, SPEC), 'A'); // and nothing of it is lost meanwhile
+  W.putBack(w, SPEC, 4);
+  W.seen(w, files(['wip', SPEC]));
+  assert.equal(W.strayed(w, at('wip')), undefined);
+  assert.deepEqual(w.specs[SPEC].history?.at(-1), { at: 4, by: 'person', what: 'put back', to: 'wip' });
+});
+
+test('a spec moved outside the app to Completed below 100 is strayed', () => {
+  const w = held();
+  W.seen(w, files(['doing', SPEC]));
+  W.setProgress(w, SPEC, 80);
+  W.seen(w, files(['done', SPEC]));
+  assert.match(W.strayed(w, at('done'))?.why ?? '', /is at 80%\. A spec is Completed only at 100%/);
+});
+
+test('a spec the app sees for the first time is where it is, and one whose file is gone is forgotten', () => {
+  const w = W.empty();
+  W.seen(w, files(['staging', 'old.md'], ['wip', 'new.md']));
+  assert.equal(w.specs['old.md'].seen, 'staging');
+  assert.equal(W.strayed(w, at('staging', 'old.md')), undefined);
+  W.seen(w, files(['wip', 'new.md']));
+  assert.equal(w.specs['old.md'], undefined);
+});
+
+// ---------- code follows the spec ----------
+const building = () => {
+  const w = held();
+  W.move(w, SPEC, 'todo', 'doing', 'A', { branch: 'hover' });
+  return w;
+};
+const build = (w: W.Workshop, who: string, branch: string, key: W.Key = 'doing', above: string[] = []) =>
+  W.mayBuild(w, who, branch, above, files([key, SPEC]), title);
+
+test('a session changes code while it holds a spec that is In progress, on that spec’s branch', () => {
+  const w = building();
+  assert.equal(build(w, 'A', 'hover'), '');
+  const other = build(w, 'A', 'main');
+  assert.match(
+    other,
+    /^Refused\. altitude-hold\.md is built on the branch hover, and this is the branch main/
+  );
+  assert.match(other, /workshop branch altitude-hold\.md/);
+  assert.match(build(w, 'A', ''), /this is the main checkout/);
+});
+
+test('a session whose spec is not In progress changes no code, and is told its next step', () => {
+  const w = building();
+  assert.match(
+    build(w, 'A', 'hover', 'wip'),
+    /^Refused\. altitude-hold\.md is a Draft, and a Draft is not built/
+  );
+  const todo = build(w, 'A', 'hover', 'todo');
+  assert.match(todo, /^Refused\. altitude-hold\.md is in To do/);
+  assert.match(todo, /workshop move altitude-hold\.md in-progress/);
+  const staging = build(w, 'A', 'hover', 'staging');
+  assert.match(staging, /^Refused\. altitude-hold\.md is in Staging, where the code is closed too/);
+  assert.match(staging, /workshop move altitude-hold\.md in-progress/);
+  assert.match(build(w, 'A', 'hover', 'done'), /^Refused\. You hold no spec that is In progress/);
+  for (const key of ['wip', 'todo', 'staging'] as const)
+    assert.doesNotMatch(build(w, 'A', 'hover', key), /free hand/);
+});
+
+test('a session with no spec changes no code, a reader of one included', () => {
+  const w = building();
+  for (const who of ['R', 'N']) {
+    const said = build(w, who, 'hover');
+    assert.match(
+      said,
+      /^Refused\. You hold no spec that is In progress, so you cannot change the project/,
+      who
+    );
+    assert.match(said, /free hand/, who);
+  }
+});
+
+test('a side quest changes code under the spec of the session it came from', () => {
+  const w = building();
+  assert.equal(build(w, 'Q', 'hover', 'doing', ['A']), '');
+  assert.equal(build(w, 'Q2', 'hover', 'doing', ['Q', 'A']), ''); // a side quest of a side quest
+  assert.match(
+    build(w, 'Q', 'main', 'doing', ['A']),
+    /^Refused\. .*built on the branch hover.*held by "Session A"/
+  );
+  assert.match(build(w, 'Q', 'hover', 'staging', ['A']), /^Refused\./);
+  assert.match(W.mayMoveBy(w, SPEC, 'Q', title), /^Refused\./); // and the spec is not its to move
+});
+
+test('a session the person gave a free hand changes code with no spec, until it is taken back', () => {
+  const w = W.empty();
+  assert.match(build(w, 'N', 'main'), /^Refused\./);
+  W.setFree(w, 'N', true);
+  W.setFree(w, 'N', true);
+  assert.deepEqual(w.free, ['N']);
+  assert.equal(build(w, 'N', 'main'), '');
+  assert.equal(build(w, 'N', ''), '');
+  W.setFree(w, 'N', false);
+  assert.match(build(w, 'N', 'main'), /^Refused\./);
+});
+
+// ---------- what a session is told ----------
+test('a note is told once, to the session it is for', () => {
+  const w = W.empty();
+  W.note(w, 'A', 'one');
+  W.note(w, 'A', 'two');
+  W.note(w, 'B', 'three');
+  assert.deepEqual(W.notesFor(w, 'A'), ['one', 'two']);
+  assert.deepEqual(W.notesFor(w, 'A'), []);
+  assert.deepEqual(W.notesFor(w, 'B'), ['three']);
+});
+
+test('a deleted session’s override closes, and its free hand ends', () => {
+  const w = held();
+  W.override(w, SPEC, 'N', 'why');
+  W.setFree(w, 'N', true);
+  W.gone(w, 'N');
+  assert.equal(W.overriding(w, 'N', SPEC), false);
+  assert.deepEqual(w.free, []);
+});
+
+test('a pass is a line of the spec’s history, and passing to its holder is not', () => {
+  const w = held();
+  W.handed(w, SPEC, 'B', W.PERSON, 7);
+  W.handed(w, SPEC, 'B', W.PERSON, 8);
+  assert.equal(W.holderOf(w, SPEC), 'B');
+  assert.deepEqual(readersOf(w), ['R', 'A']);
+  assert.deepEqual(w.specs[SPEC].history, [{ at: 7, by: 'person', what: 'pass', session: 'B' }]);
 });

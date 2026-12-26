@@ -1388,3 +1388,90 @@ select.status:hover {
   color: var(--ink);
   border-color: var(--accent);
 }
+
+/* spec management: what stands still, what is wrong, who has the text open */
+.bar.still i {
+  opacity: 0.45;
+}
+.marks {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.marks:empty {
+  display: none;
+}
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: 11px/1.6 var(--body);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mark.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.mark.bad {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.mark button {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--bad);
+  color: var(--panel);
+  font: 600 11px/1.5 var(--body);
+}
+.schip.code.shut {
+  color: var(--ink-2);
+}
+.schip.code.open {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.row .free {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  font: 10.5px/1.5 var(--body);
+  color: var(--warn);
+}
+.vhead .rn {
+  width: 22em;
+  max-width: 100%;
+  font: 500 13px var(--mono);
+}
+.vhead .act + .act {
+  margin-left: 0;
+}
+option:disabled {
+  color: var(--ink-2);
+}
+.past {
+  margin-top: 32px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.past summary {
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.past summary span {
+  margin-left: 6px;
+}
+.past ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.past li {
+  padding: 2px 0;
+}
