@@ -15,29 +15,23 @@ import { PROJECTS, munge, turns, textOf, ending } from './transcript.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 import * as pty from 'node-pty';
 import { CLAUDE_BIN } from './sessions.js';
-import { insideDir } from './paths.js';
+import { dropsOf, insideDir, readyDrops, readyOwn } from './paths.js';
 import { artifactsOf, artifactsAcross, namedIn, isSlug, idInLink } from './artifacts.js';
 import * as W from './workshop.js';
 import * as L from './lock.js';
+import * as A from './parts/aliases.js';
 import { lastEdited, type Last } from './lastedited.js';
 import { shared } from './parts/shared.js';
 import { closed, merge, mergeNow, draftAfter, reopened } from './parts/merge.js';
 import { firstPrompt } from './parts/first-prompt.js';
 import { search } from './parts/search.js';
-import { widgets, type Shelf } from './parts/widgets.js';
+import { widgetNames, widgetSaid, widgets, type Shelf } from './parts/widgets.js';
 
 const DIR = fs.realpathSync(process.env.LEMUX_APP_DIR || process.cwd());
 const HOME = path.join(PROJECTS, munge(DIR)); // where Claude Code keeps this folder's transcripts
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, '..', 'app');
-// A folder of the app's own in the project, which git is told to leave alone.
-function ownFolder(name: string): string {
-  const own = path.join(DIR, '.lemux');
-  fs.mkdirSync(path.join(own, name), { recursive: true });
-  const ignore = path.join(own, '.gitignore');
-  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
-  return path.join(own, name);
-}
+const FILES = dropsOf(DIR);
 // tinify-claude: the person's own install if there is one, else the copy that came with lemux-app
 const BUNDLED = path.join(HERE, '..', '..', 'vendor');
 const OWN_TINIFY = path.join(os.homedir(), '.claude', 'skills', 'tinify-claude', 'tinify-claude');
@@ -147,6 +141,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 // place of (original → copy); the original stays on disk and is never shown.
 // parent: the session a side quest was forked from.
 // marks: the words a side quest was started from, by side quest.
+type Aliases = Record<string, A.Alias[]>; // by session
 type Store = {
   archived: string[];
   replaced: Record<string, string>;
@@ -155,6 +150,7 @@ type Store = {
   folded: Record<string, string>; // merged: a session → the one it went into; it stays on disk and is never run again
   widgets?: Record<string, Shelf>; // by session: which of its widgets are in the bar (parts/widgets.ts)
   workshop?: Record<string, unknown>; // by folder: who holds and owns what (workshop.ts)
+  aliases?: Record<string, Aliases>; // by folder: the short names of what was brought into each session
 };
 const STORE = path.join(LEMUX_DIR, 'app.json');
 function load(): Store {
@@ -224,21 +220,31 @@ function writeLock() {
   fs.writeFileSync(LOCK, JSON.stringify(L.settings(hook), null, 2) + '\n');
 }
 const TOLD = ['--append-system-prompt-file', GUIDE, '--system-prompt-snapshot', 'off', '--settings', LOCK];
+// a session's turn ended: an override it had open closes, and it is making no widget
+function endTurn(me: string) {
+  const { overrides, code } = W.holdings(shop(), me);
+  if (overrides.length || code) reshape((w) => void W.turnEnded(w, me));
+  for (const part of PARTS) part.stopped?.(me, app);
+}
 // a session's CLI is about to use a tool: may it?
 function lockSays(me: string, b: Record<string, unknown>): string {
   if (b.hook_event_name === 'UserPromptSubmit') {
-    // what changed for this session since its last turn
-    if (!shop().notes[me]?.length) return '';
-    let notes: string[] = [];
-    reshape((w) => (notes = W.notesFor(w, me)));
-    return JSON.stringify(
-      L.told(`From lemux-app, since your last turn:\n${notes.map((n) => `- ${n}`).join('\n')}`)
-    );
+    const says: string[] = [];
+    // a turn the person stopped ends with no Stop: what it had open closes now. A prompt sent
+    // while cc is at work is part of the turn that is going on, and closes nothing
+    if (meta(me)?.open === false) endTurn(me);
+    if (shop().notes[me]?.length) {
+      // what changed for this session since its last turn
+      let notes: string[] = [];
+      reshape((w) => (notes = W.notesFor(w, me)));
+      says.push(`From lemux-app, since your last turn:\n${notes.map((n) => `- ${n}`).join('\n')}`);
+    }
+    const names = aliasesSay(me, str(b.prompt));
+    if (names) says.push(names);
+    return says.length ? JSON.stringify(L.told(says.join('\n\n'))) : '';
   }
   if (b.hook_event_name === 'Stop') {
-    // its turn ended: an override it had open closes
-    if (W.holdings(shop(), me).overrides.length) reshape((w) => void W.turnEnded(w, me));
-    for (const part of PARTS) part.stopped?.(me, app);
+    endTurn(me);
     return '';
   }
   seeSpecs();
@@ -272,6 +278,62 @@ function lockSays(me: string, b: Record<string, unknown>): string {
     broadcast({ type: 'workshop' });
   }
   return v.deny ? JSON.stringify(L.refused(v.deny)) : '';
+}
+
+// ---------- the short names of what is brought in ----------
+const aliasesOf = (id: string) => load().aliases?.[DIR]?.[id] ?? [];
+const nameThings = (change: (all: Aliases) => void) => save((s) => change(((s.aliases ??= {})[DIR] ??= {})));
+// they go with the session when a copy takes its place
+const aliasesTo = (was: string, now: string) =>
+  nameThings((all) => {
+    if (all[was]) all[now] = all[was];
+    Reflect.deleteProperty(all, was);
+  });
+// A side quest has its parent's conversation, so it has the names in it too, and its own copy
+// of the snapshots they stand for: the parent's go when the parent is compacted.
+function aliasesFrom(parent: string, quest: string) {
+  const had = aliasesOf(parent);
+  if (!had.length) return;
+  nameThings((all) => (all[quest] = had));
+  if (fs.existsSync(snapsOf(parent))) fs.cpSync(snapsOf(parent), snapsOf(quest), { recursive: true });
+}
+// what the page says was brought into a session; nothing when it is not there
+function thingFor(into: string, t: Record<string, unknown>): A.Thing | undefined {
+  if (t.path) return A.fileThing(L.real(str(t.path)), L.real(FILES));
+  if (t.spec) {
+    const s = W.specsIn(DIR).find((x) => x.name === t.spec);
+    return s && { kind: 'spec', what: s.name, name: s.name };
+  }
+  if (t.widget) {
+    const w = widgetNames(DIR, into).find((x) => x.what === t.widget);
+    return w && { kind: 'widget', what: w.what, name: w.title };
+  }
+  if (isId(t.session))
+    return fs.existsSync(snapOf(into, t.session))
+      ? { kind: 'session', what: t.session, name: titleOf(t.session) }
+      : undefined;
+  const a = artNow().find((x) => x.key === t.artifact && x.url);
+  return a && { kind: 'artifact', what: a.key, name: a.title };
+}
+// Where the thing is now, looked up as the message is sent: a spec by its name, because its
+// folder changes with its status.
+function whereIs(me: string, { kind, what }: A.Alias): string {
+  if (kind === 'spec') return W.specsIn(DIR).find((s) => s.name === what)?.file ?? '';
+  if (kind === 'artifact') return artNow().find((a) => a.key === what)?.url ?? '';
+  // a side quest has the names of its parent's widgets too, and its own come first
+  if (kind === 'widget')
+    return [me, ...aboveOf(me)].map((id) => widgetSaid(DIR, id, what)).find(Boolean) ?? '';
+  const file = kind === 'session' ? snapOf(me, what) : what;
+  return fs.existsSync(file) ? file : '';
+}
+// what cc is told about the names in the message being sent
+function aliasesSay(me: string, message: string): string {
+  if (resting.has(me)) return ''; // a merge's own prompt: the names in it are another session's
+  // cc writes a widget's whole title, which the person may have copied: that is its name as well
+  const whole = widgetNames(DIR, me).map(({ alias, what }) => ({ alias, what, kind: 'widget' as const }));
+  const { known, broken } = A.aliasesIn(message, [...aliasesOf(me), ...whole]);
+  if (broken.length) broadcast({ type: 'broken', session: me, names: broken });
+  return A.explained(known, broken, (a) => whereIs(me, a));
 }
 
 // the sessions that were refused a change to the project's code, and when: said on the page for a while
@@ -472,6 +534,8 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
         ? `The person agreed. You now own ${name}.`
         : `Declined. You were not added as an owner of ${name}.`;
   }
+  // `code` is never a spec's name here: a spec called code.md is named with its .md
+  if (todo === 'override' && said === 'code') return codeOverride(me, here, (q.get('more') || '').trim());
   const found = W.specsCalled(specs, said);
   if (todo === 'who') {
     const a = found.length ? undefined : artCalled(said).hits[0];
@@ -578,6 +642,19 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
   return yes
     ? `The person agreed. You now hold ${s.name}, at ${s.file}.`
     : `Declined. You were not given ${s.name}. It stays with ${holder ? quoted(holder) : 'nobody'}.`;
+}
+// `workshop override code "<why>"`, and `done`: a change outside a spec, on the branch it is run on.
+function codeOverride(me: string, here: Branch, why: string): string {
+  if (why === 'done') {
+    let had = false;
+    reshape((w) => (had = W.codeDone(w, me)));
+    return had ? 'Closed. Code is no longer open for you.' : 'You had no code override open.';
+  }
+  const no = W.mayOverrideCode(shop(), me, here.name, why, aboveOf(me), W.specsIn(DIR), titleOf);
+  if (no) return no;
+  blocked.delete(me);
+  reshape((w) => W.overrideCode(w, me, here.name, why));
+  return `Open. You can change code on the branch ${here.name}, in ${here.path}, until this turn ends, or until you run: workshop override code done. It is never a way to build. Your reason is kept and shown to the person.`;
 }
 // What the page shows of the workshop.
 // A spec nobody holds says which session last edited it: a hint for the person
@@ -706,17 +783,28 @@ function workshopNow() {
     merged: w.merged,
     merging: mergeNow(),
     asks: asks.map(asked),
-    free: w.free,
     blocked: [...blocked]
       .filter(([id, at]) => Date.now() - at < BLOCKED_FOR && !codeOf(id, w, specs))
       .map(([id]) => id),
     // each session: may it change code now, and under which spec
     code: Object.fromEntries(list().map((x) => [x.id, codeOf(x.id, w, specs)])),
+    // and the code overrides it opened lately, newest first
+    coded: Object.fromEntries(
+      [...new Set(w.code.map((o) => o.by))].map((id) => [
+        id,
+        W.codeLately(w, id).map(({ branch, why, at }) => ({ branch, why, at })),
+      ])
+    ),
   };
 }
-// the spec a session is building, if it may change code now ('': a free hand)
-function codeOf(id: string, w = shop(), specs = W.specsIn(DIR)): { spec: string; branch: string } | null {
-  if (w.free.includes(id)) return { spec: '', branch: '' };
+// the spec a session is building, if it may change code now; or its code override, and why
+function codeOf(
+  id: string,
+  w = shop(),
+  specs = W.specsIn(DIR)
+): { spec: string; branch: string; why?: string } | null {
+  const o = W.codeOpen(w, id);
+  if (o) return { spec: '', branch: o.branch, why: o.why };
   const builders = [id, ...aboveOf(id)];
   const s = specs.find((x) => x.group.key === 'doing' && builders.includes(W.holderOf(w, x.name)));
   return s ? { spec: s.name, branch: w.specs[s.name]?.branch ?? '' } : null;
@@ -724,12 +812,13 @@ function codeOf(id: string, w = shop(), specs = W.specsIn(DIR)): { spec: string;
 function codeSays(me: string, here: Branch): string {
   const w = shop();
   const no = W.mayBuild(w, me, here.name, aboveOf(me), W.specsIn(DIR), titleOf);
-  const c = codeOf(me, w);
+  const o = W.codeOpen(w, me);
+  const under = o && `under an override: ${o.why}`;
   if (!no)
-    return c?.spec
-      ? `You can change code on the branch ${here.name}, under ${c.spec}.`
-      : 'You can change code: the person gave you a free hand.';
-  return `You cannot change code here. ${no.replace(/^Refused\. /, '')}`;
+    return o?.branch === here.name
+      ? `You can change code on the branch ${here.name}, ${under}`
+      : `You can change code on the branch ${here.name}, under ${codeOf(me, { ...w, code: [] })?.spec}.${o ? ` Code is open for you on the branch ${o.branch} too, ${under}` : ''}`;
+  return `You cannot change code here. ${no.replace(/^Refused\. /, '')}${o && o.branch !== here.name ? `\nCode is open for you on the branch ${o.branch}, ${under}` : ''}`;
 }
 
 // ---------- the one move ----------
@@ -1155,6 +1244,7 @@ function replace(id: string, copy: string) {
   for (const part of PARTS) part.replaced?.(id, copy, app);
   for (const a of asks) if (a.by === id) a.by = copy; // and so is what it was asking for
   if (fs.existsSync(snapsOf(id))) fs.renameSync(snapsOf(id), snapsOf(copy));
+  aliasesTo(id, copy);
 }
 
 // A file or folder dropped on the page arrives without its path (browsers
@@ -1308,6 +1398,25 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
         ? json(res, 409, { error: `${a.what} is no longer something a session can be given` })
         : json(res, 200, { ok: true });
     }
+    if (p === '/api/workshop/alias') {
+      // brought into a session: the names that are typed into its prompt for them
+      if (!id) return json(res, 400, { error: 'no session named' });
+      const said = (Array.isArray(b.things) ? b.things : []) as Record<string, unknown>[];
+      const things = said.flatMap((t) => thingFor(id, t) ?? []);
+      if (things.length < said.length) return json(res, 404, { error: 'that is not there any more' });
+      const { replaced } = load();
+      const now = (x: string) => {
+        for (const seen = new Set<string>(); replaced[x] && !seen.has(x); x = replaced[x]) seen.add(x);
+        return x;
+      };
+      let aliases: string[] = [];
+      nameThings((all) => {
+        const mine = (all[id] ??= []);
+        // a session that was compacted since is still the same one
+        aliases = things.map((t) => A.aliasFor(mine, t, (x, y) => now(x) === now(y)));
+      });
+      return json(res, 200, { aliases });
+    }
     if (/^\/api\/workshop\/(give|share)$/.test(p)) {
       // an artifact's owners: one more, or every session
       const key = str(b.artifact);
@@ -1315,13 +1424,6 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       const to = isId(b.session) ? b.session : '';
       if (!p.endsWith('share') && !to) return json(res, 400, { error: 'no session named' });
       reshape((w) => (p.endsWith('share') ? W.share(w, key, b.on !== false) : W.give(w, key, to)));
-      return json(res, 200, { ok: true });
-    }
-    if (p === '/api/workshop/free') {
-      // a free hand: this session changes the project with no spec. The person's to give, and to take back.
-      if (!isId(b.session)) return json(res, 400, { error: 'no session named' });
-      const to = b.session;
-      reshape((w) => W.setFree(w, to, b.on !== false));
       return json(res, 200, { ok: true });
     }
     const spec = W.specsIn(DIR).find((s) => s.name === str(b.spec));
@@ -1356,6 +1458,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
         return refused(`There is a spec called ${name} already.`);
       fs.renameSync(spec.file, path.join(DIR, spec.group.folder, name));
       reshape((w) => W.renamed(w, spec.name, name));
+      nameThings((all) => {
+        for (const a of Object.values(all).flat())
+          if (a.kind === 'spec' && a.what === spec.name) a.what = name;
+      });
       return json(res, 200, { ok: true, name });
     }
     const who = isId(b.session) ? b.session : '';
@@ -1387,8 +1493,12 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
   }
   if (p === '/api/upload') {
     const name = (str(b.name) || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80);
-    const file = path.join(ownFolder('files'), `${Date.now()}-${name}`);
-    fs.writeFileSync(file, Buffer.from(str(b.data), 'base64'));
+    const data = Buffer.from(str(b.data), 'base64');
+    const had = A.sentBefore(FILES, name, data);
+    if (had) return json(res, 200, { path: had });
+    readyDrops(DIR);
+    const file = path.join(FILES, `${Date.now()}-${name}`);
+    fs.writeFileSync(file, data);
     return json(res, 200, { path: file });
   }
   if (p === '/api/archive') {
@@ -1461,6 +1571,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     for (const part of PARTS) part.replaced?.(id, was, app);
     for (const a of asks) if (a.by === id) a.by = was;
     if (fs.existsSync(snapsOf(id))) fs.renameSync(snapsOf(id), snapsOf(was));
+    aliasesTo(id, was);
     remove(id);
     return json(res, 200, { id: was });
   }
@@ -1489,6 +1600,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
         delete s.marks[x];
       }
     });
+    nameThings((names) => all.forEach((x) => Reflect.deleteProperty(names, x)));
     // its specs are left unheld, and what it was asking for is no longer asked
     for (const a of asks.filter((a) => all.includes(a.by))) settle(a.id, false);
     reshape((w) => all.forEach((x) => W.gone(w, x)));
@@ -1640,6 +1752,7 @@ function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
       s.parent[id] = fork;
       if (excerpt) s.marks[id] = excerpt;
     });
+    aliasesFrom(fork, id);
     let tries = 60; // the name can only be written once claude has made the file
     const naming = setInterval(() => {
       if (fs.existsSync(fileOf(id)) && name) rename(id, name);
@@ -1829,7 +1942,8 @@ const app = {
   rename,
   replace,
   artNow,
-  ownFolder,
+  ownFolder: (name: string) => readyOwn(DIR, name),
+  aliasesOf,
   merged(from: string, into: string): void {
     for (const part of PARTS) part.merged?.(from, into, app);
   },
@@ -1865,4 +1979,5 @@ writeGuide();
 writeLock();
 migrateProgress();
 for (const part of PARTS) part.start?.(app);
+if (fs.existsSync(FILES)) readyDrops(DIR); // made before git was told to pass over it
 listen(Number(process.env.PORT || 4400));

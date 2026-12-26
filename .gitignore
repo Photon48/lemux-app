@@ -10,11 +10,11 @@ assets-local/
 *.py
 __pycache__/
 
-# what lemux-app keeps in the folder it runs in: dropped files, widgets
-.lemux/
-
 # web app
 web/node_modules/
 
 # tinify-claude and jq, fetched by install.sh
 vendor/
+
+# what lemux-app keeps in a folder it runs on: files dropped into sessions, widgets
+.lemux/

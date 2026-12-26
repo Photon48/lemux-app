@@ -118,7 +118,7 @@ function cardFor(name) {
 }
 function mention(w) {
   localStorage.setItem('lemux-widget-mentioned', '1');
-  L.insert(`[widget: ${w.title}]`);
+  void L.bring(of, [{ widget: w.name }]).then(load); // its short name is lit in the terminal too
 }
 
 // a widget's page, started afresh: when its file, or what is worked out, has changed
@@ -358,12 +358,14 @@ async function openIt(name) {
 L.chatLinks = () =>
   of !== st.cur
     ? []
-    : all.map((w) => ({
-        text: `[widget: ${w.title}]`,
-        title: w.away ? `Open ${w.title} again` : `Show ${w.title}`,
-        dim: !!w.away,
-        run: guard(() => openIt(w.name)),
-      }));
+    : all.flatMap((w) =>
+        [...new Set([`[widget: ${w.title}]`, w.alias].filter(Boolean))].map((text) => ({
+          text,
+          title: w.away ? `Open ${w.title} again` : `Show ${w.title}`,
+          dim: !!w.away,
+          run: guard(() => openIt(w.name)),
+        }))
+      );
 
 // ---------- loading ----------
 let asked = 0;

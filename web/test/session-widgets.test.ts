@@ -14,7 +14,10 @@ import {
   seen,
   slug,
   type Shelf,
+  widgetNames,
+  widgetSaid,
 } from '../server/parts/widgets.js';
+import { aliasesIn, aliasFor, type Alias } from '../server/parts/aliases.js';
 
 type W = { name: string; sets: Record<string, unknown>; uses: string[] };
 type Needs = Record<string, string[]>;
@@ -232,4 +235,28 @@ test('widgets are linked when one sets a number the other shows, also through a 
   assert.equal(linked(flight, flight, needs), false);
   assert.equal(hangsOn(lift, 'battery', needs), true);
   assert.equal(hangsOn(lift, 'battery', {}), false);
+});
+
+// ---------- in a message ----------
+test('a widget in a message is known by its short name and its whole title, with its numbers', () => {
+  const main = dir();
+  const d = path.join(main, '.lemux', 'widgets', 'S');
+  fs.mkdirSync(d, { recursive: true });
+  const title = 'How gear ratios trade speed for torque';
+  put(d, 'gears.html', block({ title, sets: { teeth: 12 }, uses: ['ratio'] }));
+  put(d, 'numbers.json', '{"teeth":20,"other":1}');
+  const [w] = widgetNames(main, 'S');
+  assert.deepEqual(w, { what: 'gears', title, alias: `[widget: ${title}]` });
+  const all: Alias[] = [];
+  const short = aliasFor(all, { kind: 'widget', what: w.what, name: w.title });
+  assert.equal(short, '[widget: How gear ratios trade speed f…]');
+  const whole = { alias: w.alias, kind: 'widget' as const, what: w.what };
+  const { known, broken } = aliasesIn(`${short} and ${w.alias} and [widget: Nope]`, [...all, whole]);
+  assert.deepEqual(
+    known.map((a) => a.what),
+    ['gears', 'gears']
+  );
+  assert.deepEqual(broken, ['[widget: Nope]']);
+  assert.equal(widgetSaid(main, 'S', 'gears'), `${path.join(d, 'gears.html')} (now teeth = 20)`);
+  assert.equal(widgetSaid(main, 'S', 'gone'), '');
 });

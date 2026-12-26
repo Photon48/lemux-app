@@ -59,7 +59,7 @@ import {
 import * as S from './sessions.js';
 import { brief, topicName } from './name.js';
 import { reminder, canvasEnvelope } from './widgets.js';
-import { expandHome, insideDir } from './paths.js';
+import { dropsOf, expandHome, insideDir, readyDrops } from './paths.js';
 
 const PORT = Number(process.env.PORT || 4321);
 const PROJECTS_FILE = path.join(LEMUX_DIR, 'projects.json');
@@ -395,8 +395,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     const n = getNode(b.sid);
     if (!n) return json(res, 404, { error: 'unknown session' });
     const name = b.name.replace(/[^\w.-]+/g, '_').slice(0, 80);
-    const dir = path.join(n.dir, '.lemux', 'files');
-    fs.mkdirSync(dir, { recursive: true });
+    const dir = readyDrops(n.dir);
     const file = path.join(dir, `${Date.now()}-${name}`);
     fs.writeFileSync(file, Buffer.from(b.data, 'base64'));
     return json(res, 200, {
@@ -408,7 +407,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (req.method === 'GET' && p === '/api/file') {
     const n = getNode(url.searchParams.get('sid') || '');
     const file = url.searchParams.get('path') || '';
-    if (!n || !insideDir(file, path.join(n.dir, '.lemux', 'files'))) {
+    if (!n || !insideDir(file, dropsOf(n.dir))) {
       res.writeHead(403);
       res.end();
       return;

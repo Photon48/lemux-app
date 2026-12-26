@@ -19,7 +19,7 @@ const held = () => {
   return w;
 };
 const readersOf = (w: W.Workshop, name = 'altitude-hold.md') => w.specs[name]?.readers ?? [];
-const NONE = { holds: [], reads: [], overrides: [], owns: [], shared: [], merged: [], free: false };
+const NONE = { holds: [], reads: [], overrides: [], owns: [], shared: [], merged: [], code: undefined };
 
 // ---------- where specs are ----------
 test('a spec is placed by its status folder and named by its path inside it', () => {
@@ -165,7 +165,7 @@ test('partial saved state keeps what it has and gains what it lacks', () => {
   assert.equal(W.holderOf(w, 'a.md'), 'A');
   assert.deepEqual(w.artifacts, {});
   assert.deepEqual(w.merged, {});
-  assert.deepEqual(w.free, []);
+  assert.deepEqual(w.code, []);
   assert.deepEqual(w.notes, {});
   assert.equal(w.v, W.VERSION);
 });
@@ -371,7 +371,7 @@ test('merging A into B gives B all that A had, and what was merged into A before
     owns: ['art'],
     shared: [],
     merged: ['Y', 'Z', 'A'],
-    free: false,
+    code: undefined,
   });
   assert.deepEqual(W.holdings(w, 'A'), NONE);
 });
@@ -423,15 +423,13 @@ test('a compacted copy holds the spec the session had, whatever its status', () 
   });
 });
 
-test('a compacted copy keeps the override, the free hand and what the session was to be told', () => {
+test('a compacted copy keeps the override and what the session was to be told', () => {
   const w = held();
   W.override(w, 'other.md', 'A', 'a link is dead');
-  W.setFree(w, 'A', true);
   W.note(w, 'A', 'You no longer hold x.md.');
   W.replaced(w, 'A', 'A2');
   assert.equal(W.overriding(w, 'A2', 'other.md'), true);
   assert.equal(W.overriding(w, 'A', 'other.md'), false);
-  assert.deepEqual(w.free, ['A2']);
   assert.deepEqual(W.notesFor(w, 'A2'), ['You no longer hold x.md.']);
   assert.deepEqual(W.notesFor(w, 'A2'), []); // told once
 });
@@ -465,7 +463,7 @@ test('holdings lists only what the session itself has, with the shared artifacts
     owns: ['art'],
     shared: ['all'],
     merged: [],
-    free: false,
+    code: undefined,
   });
 });
 
@@ -816,8 +814,6 @@ test('a session whose spec is not In progress changes no code, and is told its n
   assert.match(staging, /^Refused\. altitude-hold\.md is in Staging, where the code is closed too/);
   assert.match(staging, /workshop move altitude-hold\.md in-progress/);
   assert.match(build(w, 'A', 'hover', 'done'), /^Refused\. You hold no spec that is In progress/);
-  for (const key of ['wip', 'todo', 'staging'] as const)
-    assert.doesNotMatch(build(w, 'A', 'hover', key), /free hand/);
 });
 
 test('a session with no spec changes no code, a reader of one included', () => {
@@ -829,7 +825,6 @@ test('a session with no spec changes no code, a reader of one included', () => {
       /^Refused\. You hold no spec that is In progress, so you cannot change the project/,
       who
     );
-    assert.match(said, /free hand/, who);
   }
 });
 
@@ -845,16 +840,113 @@ test('a side quest changes code under the spec of the session it came from', () 
   assert.match(W.mayMoveBy(w, SPEC, 'Q', title), /^Refused\./); // and the spec is not its to move
 });
 
-test('a session the person gave a free hand changes code with no spec, until it is taken back', () => {
-  const w = W.empty();
-  assert.match(build(w, 'N', 'main'), /^Refused\./);
-  W.setFree(w, 'N', true);
-  W.setFree(w, 'N', true);
-  assert.deepEqual(w.free, ['N']);
+// ---------- a change outside a spec ----------
+const OFFER =
+  'For a change that builds nothing and leaves the three reasons true, run: workshop override code "<why>"';
+const mayCode = (w: W.Workshop, who: string, branch: string, key: W.Key = 'doing', above: string[] = []) =>
+  W.mayOverrideCode(w, who, branch, 'bring it up to date', above, files([key, SPEC]), title);
+
+test('a code override opens one branch to one session, until it says done', () => {
+  const w = building();
+  assert.equal(mayCode(w, 'N', 'main'), '');
+  W.overrideCode(w, 'N', 'main', 'bring it up to date', 5);
   assert.equal(build(w, 'N', 'main'), '');
-  assert.equal(build(w, 'N', ''), '');
-  W.setFree(w, 'N', false);
+  assert.match(build(w, 'N', 'other'), /^Refused\./);
+  assert.match(build(w, 'R', 'main'), /^Refused\./);
+  assert.match(build(w, 'Q', 'main', 'doing', ['N']), /^Refused\./); // a side quest does not get its parent's
+  assert.equal(W.codeDone(w, 'N'), true);
+  assert.equal(W.codeDone(w, 'N'), false);
   assert.match(build(w, 'N', 'main'), /^Refused\./);
+  assert.deepEqual(w.code, [{ by: 'N', branch: 'main', why: 'bring it up to date', at: 5 }]); // and it is kept
+});
+
+test('a code override opens no spec’s text, and a spec’s override no code', () => {
+  const w = building();
+  W.overrideCode(w, 'N', 'main', 'why');
+  assert.equal(W.access(w, 'N', at('doing')), 'none');
+  W.override(w, SPEC, 'R', 'why');
+  assert.match(build(w, 'R', 'main'), /^Refused\./);
+});
+
+test('the end of a turn closes a code override, and the next write is told how to open one', () => {
+  const w = building();
+  W.overrideCode(w, 'N', 'main', 'one');
+  W.overrideCode(w, 'R', 'main', 'two');
+  W.turnEnded(w, 'N');
+  assert.ok(build(w, 'N', 'main').endsWith(OFFER));
+  assert.equal(build(w, 'R', 'main'), ''); // another session's turn has not ended
+});
+
+test('a code override is refused with no reason, on a branch being built, and in Staging', () => {
+  const w = building();
+  for (const why of ['', '  '])
+    assert.equal(
+      W.mayOverrideCode(w, 'N', 'main', why, [], [], title),
+      'Refused. An override needs a reason. Run: workshop override code "<why>"'
+    );
+  assert.equal(
+    mayCode(w, 'N', 'hover'),
+    `Refused. ${SPEC} is being built on this branch by "Session A". Its code is that session's to change.`
+  );
+  for (const who of ['A', 'N'])
+    assert.equal(
+      mayCode(w, who, 'hover', 'staging'),
+      `Refused. ${SPEC} is in Staging on this branch. To change it, move it back: workshop move ${SPEC} in-progress`
+    );
+  const own = `You are building ${SPEC} here. No override is needed.`;
+  assert.equal(mayCode(w, 'A', 'hover'), own);
+  assert.equal(mayCode(w, 'Q', 'hover', 'doing', ['A']), own);
+  assert.equal(mayCode(w, 'N', 'hover', 'done'), ''); // Completed: the branch is nobody's
+  assert.equal(mayCode(w, 'A', 'main'), ''); // its own spec is built elsewhere
+});
+
+test('a code override does not outlast a spec started on its branch, or put in Staging there', () => {
+  const w = held();
+  W.overrideCode(w, 'N', 'hover', 'why');
+  assert.equal(build(w, 'N', 'hover', 'todo'), '');
+  W.move(w, SPEC, 'todo', 'doing', 'A', { branch: 'hover' });
+  assert.match(build(w, 'N', 'hover'), /^Refused\./);
+  assert.match(build(w, 'N', 'hover', 'staging'), /^Refused\./);
+});
+
+test('every refusal of the code rule offers the override, but on a branch another session builds', () => {
+  const w = building();
+  for (const key of ['wip', 'todo', 'staging', 'done'] as const)
+    assert.ok(build(w, 'A', 'hover', key).endsWith(OFFER), key);
+  assert.ok(build(w, 'A', 'main').endsWith(OFFER));
+  assert.ok(build(w, 'N', 'main').endsWith(OFFER));
+  assert.ok(!build(w, 'N', 'hover').includes(OFFER));
+});
+
+test('a compact and a merge carry an open code override, and a deleted session leaves none open', () => {
+  const w = W.empty();
+  W.overrideCode(w, 'N', 'main', 'why', 5);
+  W.replaced(w, 'N', 'N2');
+  assert.equal(build(w, 'N2', 'main'), '');
+  assert.match(build(w, 'N', 'main'), /^Refused\./);
+  W.merge(w, 'N2', 'B');
+  assert.equal(build(w, 'B', 'main'), '');
+  W.gone(w, 'B');
+  assert.equal(W.codeOpen(w, 'B'), undefined);
+  assert.deepEqual(w.code, [{ by: 'B', branch: 'main', why: 'why', at: 5 }]);
+});
+
+test('opening code on another branch closes the one before, and the last five are listed newest first', () => {
+  const w = W.empty();
+  for (const n of [1, 2, 3, 4, 5, 6, 7]) W.overrideCode(w, 'N', `b${n}`, `why ${n}`, n);
+  W.overrideCode(w, 'R', 'main', 'another session’s');
+  assert.equal(W.codeOpen(w, 'N')?.branch, 'b7');
+  assert.match(build(w, 'N', 'b6'), /^Refused\./);
+  assert.deepEqual(
+    W.codeLately(w, 'N').map((o) => o.at),
+    [7, 6, 5, 4, 3]
+  );
+});
+
+test('older records with a free hand load, and lose it', () => {
+  const w = W.read({ v: 2, free: ['A'], specs: {} });
+  assert.deepEqual(w, W.empty());
+  assert.match(build(w, 'A', 'main'), /^Refused\./);
 });
 
 // ---------- what a session is told ----------
@@ -868,13 +960,11 @@ test('a note is told once, to the session it is for', () => {
   assert.deepEqual(W.notesFor(w, 'B'), ['three']);
 });
 
-test('a deleted session’s override closes, and its free hand ends', () => {
+test('a deleted session’s override closes', () => {
   const w = held();
   W.override(w, SPEC, 'N', 'why');
-  W.setFree(w, 'N', true);
   W.gone(w, 'N');
   assert.equal(W.overriding(w, 'N', SPEC), false);
-  assert.deepEqual(w.free, []);
 });
 
 test('a pass is a line of the spec’s history, and passing to its holder is not', () => {

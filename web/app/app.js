@@ -575,12 +575,14 @@ function renderShop() {
   const read = specs.filter((s) => s.readers.includes(st.cur));
   $('#strip-specs').hidden = !specs.length;
   const code = st.shop.code?.[st.cur];
-  draw($('#strip-specs'), [st.cur, held, read, code], () => [
+  const coded = st.shop.coded?.[st.cur] ?? [];
+  draw($('#strip-specs'), [st.cur, held, read, code, coded], () => [
     h('span', { className: 'lab', textContent: 'Specs' }),
     ...held.map((s) => specChip(s, percent(s))),
     ...read.map((s) => specChip(s, h('i', { textContent: 'read' }))),
     !held.length && !read.length && h('span', { className: 'lab', textContent: 'none' }),
-    // code follows the spec: open while this session builds a spec that is In progress
+    // code follows the spec: open while this session builds a spec that is In progress, or while
+    // it has an override open for a change outside one
     h('span', { className: 'lab', textContent: 'Code' }),
     h('span', {
       className: 'schip code ' + (code ? 'open' : 'shut'),
@@ -588,12 +590,16 @@ function renderShop() {
         ? 'locked'
         : code.spec
           ? `open · ${code.branch || 'main checkout'}`
-          : 'open · free hand',
-      title: !code
-        ? 'This session cannot change the project’s files: it holds no spec that is In progress.'
-        : code.spec
-          ? `It builds ${code.spec}, and can change files on that spec’s branch.`
-          : 'You gave it a free hand: it changes the project with no spec.',
+          : 'open · override',
+      title: [
+        !code
+          ? 'This session cannot change the project’s files: it holds no spec that is In progress.'
+          : code.spec
+            ? `It builds ${code.spec}, and can change files on that spec’s branch.`
+            : `It opened code on ${code.branch || 'the main checkout'} for this turn, for a change outside a spec: ${code.why}`,
+        ...(coded.length ? ['', 'Its last overrides:'] : []),
+        ...coded.map((o) => `${new Date(o.at).toLocaleString()} · ${o.branch || 'main checkout'} · ${o.why}`),
+      ].join('\n'),
     }),
   ]);
   renderViewer();
@@ -948,13 +954,13 @@ function moveTo(name, group) {
   drawn.delete($('#viewer-head')); // a refused move leaves the list on the status it has
   return change('move', { spec: name, group });
 }
-// dropped on the working area: the open session can read it, and is pointed at it as at a dropped file
+// dropped on the working area: the open session can read it, and its name goes into the prompt
 const bringSpec = guard(async (name) => {
   const into = st.cur;
   const s = specBy(name);
   if (!canRead(s, into)) await api('/api/workshop/read', { spec: name, session: into, on: true });
   void loadShop();
-  if (into === st.cur) insertPath(s.file);
+  await bring(into, [{ spec: s.name }]);
 });
 
 // ---------- questions ----------
@@ -1129,16 +1135,10 @@ function renderList() {
         title: s.state !== 'idle' ? STATES[s.state] : s.live ? 'open here, not working' : '',
       }),
       h('span', { className: 'name', textContent: s.title, title: s.title }),
-      st.shop.free?.includes(s.id) &&
-        h('span', {
-          className: 'free',
-          textContent: 'free hand',
-          title: 'It changes the project with no spec. Take it back from its ⋯.',
-        }),
       h('button', {
         className: 'more',
         textContent: '⋯',
-        title: 'Rename, side quest, compact, free hand, archive, delete',
+        title: 'Rename, side quest, compact, archive, delete',
         onclick: (e) => sessionMenu(s, e),
       })
     );
@@ -1707,7 +1707,6 @@ function sessionMenu(s, e) {
   // deleting a session takes its side quests with it, and theirs
   const under = (id) => st.sessions.filter((x) => x.parent === id).reduce((n, x) => n + 1 + under(x.id), 0);
   const quests = under(s.id);
-  const free = st.shop.free?.includes(s.id);
   // the specs it holds are left with no session: named before the person says yes
   const holds = (st.shop.specs ?? []).filter((x) => x.holder === s.id).map((x) => x.name);
   const trash = quests ? `Trash it and its ${plural(quests, 'side quest')}?` : 'Move to Trash?';
@@ -1729,11 +1728,6 @@ function sessionMenu(s, e) {
         ]
       : []),
     ['Compact', () => askCompact(s.id)],
-    // a free hand: it changes the project with no spec. Off unless the person says so.
-    [
-      free ? 'Take back the free hand' : 'Give a free hand',
-      () => change('free', { session: s.id, on: !free }),
-    ],
     [s.archived ? 'Unarchive' : 'Archive', () => void act('/api/archive', { ids: [s.id], on: !s.archived })],
     [
       'Delete',
@@ -1787,17 +1781,23 @@ $('#arch-older').onclick = (e) => {
   );
 };
 // ---------- bringing things in ----------
-// Files and folders dropped on the conversation are typed into the CLI as their path, as a
-// drop on a terminal is; a session dragged from the list goes in as a reference to it.
+// Whatever is brought into the conversation is typed into the CLI as a short name, such as
+// [image 1] or [session: Motor]. The server gives the name, and tells cc what it stands for
+// when the message is sent.
 function insert(text) {
   closeSpec(); // what came in is under it
   cli?.type?.(text + ' ');
 }
-const refer = (s, file) => insert(`the session “${s.title}” (its transcript: ${file})`);
-const insertPath = (p) => insert(/\s/.test(p) ? `"${p}"` : p);
+// each thing: { path }, { spec: its name }, { session: its id } or { artifact: its key }
+async function bring(into, things) {
+  if (!into) throw new Error('Open a session first');
+  const { aliases } = await api('/api/workshop/alias', { id: into, things });
+  if (into === st.cur) insert(aliases.join(' '));
+}
 // The page is not told where a file lives, so the server finds it again; one
 // it cannot find is copied into the project instead.
 const attach = guard(async (things) => {
+  const into = st.cur;
   const items = await Promise.all(
     things.map(async ({ file, entry }) =>
       entry?.isDirectory
@@ -1826,7 +1826,7 @@ const attach = guard(async (things) => {
       });
       p = (await api('/api/upload', { name: items[n].name, data })).path;
     }
-    if (p) insertPath(p);
+    if (p) await bring(into, [{ path: p }]);
   }
 });
 const main = $('.main');
@@ -1856,8 +1856,12 @@ const bringIn = guard(async (list) => {
   const made = await Promise.allSettled(list.map((s) => api('/api/snapshot', { id: into, of: s.id })));
   unpick();
   const failed = made.find((m) => m.status === 'rejected');
-  if (into === st.cur)
-    for (const [n, m] of made.entries()) if (m.status === 'fulfilled') refer(list[n], m.value.file);
+  const came = list.filter((_, n) => made[n].status === 'fulfilled');
+  if (came.length)
+    await bring(
+      into,
+      came.map((s) => ({ session: s.id }))
+    );
   if (failed) throw failed.reason;
   $('#toast').classList.remove('on');
 });
@@ -1868,6 +1872,12 @@ new EventSource('/api/events').onmessage = (m) => {
   if (e.type === 'state') void loadList();
   if (e.type === 'workshop') void loadShop();
   if (e.type === 'widgets') window.lemux.emit('widgets', e.id);
+  // a name in a message just sent that is none of the session's: edited by hand, most likely
+  if (e.type === 'broken')
+    toast(
+      `${e.names.join(', ')} ${e.names.length > 1 ? 'stand' : 'stands'} for nothing. cc was told to ask you.`,
+      8000
+    );
 };
 addEventListener('focus', () => void loadList());
 // nothing tells the page what a CLI is doing, so the page looks
@@ -1906,8 +1916,7 @@ window.lemux = {
   confirmed,
   menu,
   open,
-  insert,
-  insertPath,
+  bring: guard(bring),
   loadList: () => loadList(),
   artIcon,
   turnEl,

@@ -231,12 +231,30 @@ function look(app: App) {
 }
 
 // ---------- what cc is told ----------
+const value = ([k, v]: [string, unknown]) => {
+  const s = JSON.stringify(v);
+  return `${k} = ${s.length > 80 ? `${s.slice(0, 79)}…` : s}`;
+};
+// the widgets of a session, by the name cc writes for each
+export const widgetNames = (main: string, id: string) =>
+  filesIn(folderOf(main, id)).map((f) => {
+    const { title } = headIn(f);
+    return { what: f.name, title, alias: `[widget: ${title}]` };
+  });
+// one that is in a message being sent: where it is, and its numbers as they are now
+export function widgetSaid(main: string, id: string, name: string): string {
+  const dir = folderOf(main, id);
+  const f = filesIn(dir).find((x) => x.name === name);
+  if (!f) return '';
+  const { sets, uses } = headIn(f);
+  const mine = Object.entries(numbersIn(dir).numbers).filter(
+    ([k]) => Object.hasOwn(sets, k) || uses.includes(k)
+  );
+  return `${f.file}${mine.length ? ` (now ${mine.map(value).join(', ')})` : ''}`;
+}
 function numbersSaid(dir: string): string {
   const { numbers, error } = numbersIn(dir);
-  const all = Object.entries(numbers).map(([k, v]) => {
-    const s = JSON.stringify(v);
-    return `${k} = ${s.length > 80 ? `${s.slice(0, 79)}…` : s}`;
-  });
+  const all = Object.entries(numbers).map(value);
   const formulas = read(path.join(dir, FORMULAS)).trim();
   return [
     error ??
@@ -282,11 +300,14 @@ export const widgets: Part = {
     sync(app, id);
     const shelf = shelfOf(app, id);
     const about = making.get(id);
+    // the short name it was dragged in under, where that is not its whole title
+    const names = app.aliasesOf(id).filter((a) => a.kind === 'widget');
     app.json(res, 200, {
       widgets: filesIn(dir).flatMap((f) => {
         const s = Object.hasOwn(shelf, f.name) ? shelf[f.name] : undefined;
         const html = read(f.file);
-        return s ? [{ name: f.name, ...s, ...headOf(html, f.name), ...(s.away ? {} : { html }) }] : [];
+        const alias = names.find((a) => a.what === f.name)?.alias;
+        return s ? [{ name: f.name, ...s, ...headOf(html, f.name), alias, ...(s.away ? {} : { html }) }] : [];
       }),
       ...numbersIn(dir),
       formulas: read(path.join(dir, FORMULAS)),

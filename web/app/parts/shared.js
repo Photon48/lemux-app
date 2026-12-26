@@ -34,11 +34,20 @@ const cross = (title, run) =>
 const col = $('#shared');
 const intoShared = (el, run) =>
   el.closest('#shared') && { el: col, says: 'Share with every session', run: () => (show('specs'), run()) };
+// onto the conversation: its name goes into the prompt
+const intoPrompt = (el, thing) =>
+  st.cur &&
+  el.closest('#work') && {
+    el: $('#work'),
+    says: 'Put it in the prompt',
+    run: () => L.bring(st.cur, [thing]),
+  };
 const carryArt = (el, a) =>
   carry(el, {
     name: a.title,
-    places: '#tree .row[data-id], #shared',
+    places: '#tree .row[data-id], #shared, #work',
     onto(x) {
+      if (x.closest('#work')) return a.url ? intoPrompt(x, { artifact: a.key }) : null;
       if (a.shared) return null; // every session has it already
       const to = byId(x.closest('#tree .row[data-id]')?.dataset.id);
       if (!to) return intoShared(x, () => change('share', { artifact: a.key, on: true }));
@@ -127,9 +136,6 @@ function chips(name, all, chip) {
   ];
 }
 document.addEventListener('dragend', () => ($('#menu').hidden = true));
-// its path goes into the prompt, as a dropped file's does
-const bring = (file) => (st.cur ? L.insertPath(file) : L.toast('Open a session first'));
-
 // ---------- the bar on the right ----------
 // Two tabs: the open session's widgets (widgets.js fills it), and the project's specs with what is
 // shared. Folded, it is a strip with the names of both.
@@ -198,11 +204,11 @@ const marked = (el, key, value) => {
   el.dataset[key] = value;
   return el;
 };
-const sharedFile = (f) =>
-  marked(
+const sharedFile = (f) => {
+  const row = marked(
     h(
       'div',
-      { className: 'srow', title: f.name, onclick: () => bring(f.file) },
+      { className: 'srow', title: f.name, onclick: () => L.bring(st.cur, [{ path: f.file }]) },
       fileIcon(),
       h('span', { className: 't', textContent: f.name }),
       cross(`Remove ${f.name}`, () =>
@@ -214,17 +220,14 @@ const sharedFile = (f) =>
     'file',
     f.name
   );
-const sharedArt = (a) =>
-  marked(
-    h(
-      'div',
-      { className: 'srow' },
-      link(a, 'name', icon(a), h('span', { className: 't', textContent: a.title })),
-      cross('Stop sharing it', () => change('share', { artifact: a.key, on: false }))
-    ),
-    'art',
-    a.key
-  );
+  return carry(row, { name: f.name, places: '#work', onto: (x) => intoPrompt(x, { path: f.file }) });
+};
+function sharedArt(a) {
+  const name = link(a, 'name', icon(a), h('span', { className: 't', textContent: a.title }));
+  name.draggable = false; // the row is dragged, not the link in it
+  const stop = cross('Stop sharing it', () => change('share', { artifact: a.key, on: false }));
+  return carryArt(marked(h('div', { className: 'srow' }, name, stop), 'art', a.key), a);
+}
 
 // It opens under anything that can be dropped on it, over the page so that nothing moves, and
 // closes again if the thing is taken elsewhere.
