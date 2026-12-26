@@ -70,12 +70,6 @@ const NUDGES = [
     act: ['Compact', () => $('#compact').click()],
   },
   {
-    kind: 'cut',
-    about: (s) => said(s) && s.long && closed('compact', s.id) && s.id,
-    says: () =>
-      'Did the topic change along the way? Highlight where it changed and choose Cut here: the rest becomes its own session.',
-  },
-  {
     kind: 'merge',
     about: (s) => said(s) && byId(s.parent) && s.id,
     says: (s) =>

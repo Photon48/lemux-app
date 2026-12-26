@@ -1,10 +1,9 @@
-// shared: the folder's artifacts and who owns them, what the open session has of files and
-// artifacts, and the Shared column. Handed the page as window.lemux (see the end of app.js).
+// shared: the folder's artifacts and who owns them, the open session's own, and the Shared
+// column. Handed the page as window.lemux (see the end of app.js).
 const L = window.lemux;
 const { h, $, st, api, draw, carry, change, nameOf, byId } = L;
 
 let files = []; // in Shared
-let made = { id: '', files: [] }; // the open session's own, and whose they are
 const arts = () => st.shop.artifacts ?? [];
 const lab = (textContent) => h('span', { className: 'lab', textContent });
 
@@ -47,12 +46,6 @@ const carryArt = (el, a) =>
       const run = () => change('give', { artifact: a.key, session: to.id });
       return { el: x.closest('.row'), says: `Give to ${to.title}`, run };
     },
-  });
-const carryFile = (el, f) =>
-  carry(el, {
-    name: f.name,
-    places: '#shared',
-    onto: (x) => (f.shared ? null : intoShared(x, () => change('shared/add', { file: f.file }))),
   });
 
 // ---------- the open session's artifacts, on the left ----------
@@ -113,16 +106,6 @@ $('#arts-fold').onclick = () => {
 };
 
 // ---------- what the open session has ----------
-const fileChip = (f) =>
-  carryFile(
-    h(
-      'button',
-      { className: 'schip', title: f.where, onclick: () => bring(f.file) },
-      fileIcon(),
-      h('span', { className: 'name', textContent: f.name })
-    ),
-    f
-  );
 const artChip = (a) =>
   carryArt(link(a, 'schip', icon(a), h('span', { className: 't', textContent: a.title })), a);
 // a long run of them is folded: the newest, then how many more
@@ -289,7 +272,6 @@ function render() {
   const all = arts();
   const shared = all.filter((a) => a.shared);
   const mine = all.filter((a) => a.owners.includes(st.cur));
-  const own = made.id === st.cur ? made.files : [];
 
   const listed = all.filter((a) => a.shared || a.owners.includes(st.cur));
   $('#arts-sec').hidden = !listed.length;
@@ -297,10 +279,8 @@ function render() {
   draw($('#arts-fold'), listed.length, () => ['Artifacts', h('span', { textContent: listed.length })]);
   draw($('#arts'), listed.map(names), () => listed.map(artRow));
 
-  $('#strip').hidden = !st.cur || !(st.shop.specs.length || own.length || mine.length);
-  $('#strip-files').hidden = !own.length;
+  $('#strip').hidden = !st.cur || !(st.shop.specs.length || mine.length);
   $('#strip-arts').hidden = !mine.length;
-  draw($('#strip-files'), own, () => chips('Files', own, fileChip));
   draw($('#strip-arts'), mine, () => chips('Artifacts', mine, artChip));
 
   const n = st.shop.specs.length + files.length + shared.length;
@@ -315,15 +295,10 @@ function render() {
 let asked = 0;
 async function refresh() {
   const n = ++asked;
-  const id = st.cur;
   render();
-  const [inShared, its] = await Promise.all([
-    api('/api/workshop/shared').catch(() => null),
-    id ? api('/api/workshop/shared/made?session=' + id).catch(() => null) : null,
-  ]);
+  const inShared = await api('/api/workshop/shared').catch(() => null);
   if (n !== asked) return;
   if (inShared) files = inShared.files;
-  if (its) made = { id, files: its.files };
   render();
 }
 L.on('shop', () => void refresh());

@@ -5,10 +5,11 @@
 // merge that fails leaves both sessions as they were. It runs once and ends;
 // nothing is left waiting.
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { App, Part } from '../app.js';
 import * as W from '../workshop.js';
-import { closed, openElsewhere } from './cut.js';
 
 const TURN = 15 * 60_000; // the longest one answer may take
 
@@ -45,7 +46,6 @@ type Folds = {
   parent: Record<string, string>;
   replaced: Record<string, string>;
   marks: Record<string, string>;
-  continues: Record<string, string>;
   archived: string[];
 };
 export function fold(s: Folds, a: string, b: string) {
@@ -60,10 +60,6 @@ export function fold(s: Folds, a: string, b: string) {
   for (const [quest, parent] of Object.entries(s.parent)) if (now(parent) === a) s.parent[quest] = b;
   // no longer B's side quest itself: deleting B must not take its transcript along
   for (const of of [s.parent, s.marks]) Reflect.deleteProperty(of, a);
-  // a session cut in two whose later part went into B goes on in B
-  for (const [first, rest] of Object.entries(s.continues))
-    if (rest === a && first === b) Reflect.deleteProperty(s.continues, first);
-    else if (rest === a) s.continues[first] = b;
   s.archived = s.archived.filter((x) => x !== a);
   s.folded[a] = b;
 }
@@ -322,6 +318,40 @@ const CONFLICT = (
 Do it now, in ${code.dir}: run git merge ${code.ref}, resolve each of those files the way you decided when the two of you reconciled, check that the result works, and commit the merge. Do not force anything, do not discard work, and do not delete the branch. Do not ask the person anything. Then say in one or two lines whose version stayed in which file.`;
 
 // ---------- the merge ----------
+// cc's own notes of what it remembers go back into the file when it closes: it must be gone first
+export function closed(id: string, app: App): Promise<void> {
+  const cli = app.clis.get(id);
+  if (!cli) return Promise.resolve();
+  return new Promise((done, fail) => {
+    const late = setTimeout(() => fail(new Error('cc did not close')), 15_000);
+    cli.term.onExit(() => {
+      clearTimeout(late);
+      done();
+    });
+    app.closeCli(id);
+  });
+}
+// the same goes for one the person has open in a terminal of their own
+export function openElsewhere(id: string): boolean {
+  const dir = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
+  let all: string[] = [];
+  try {
+    all = fs.readdirSync(dir).filter((n) => n.endsWith('.json'));
+  } catch {
+    /* this Claude Code keeps no such list */
+  }
+  return all.some((n) => {
+    try {
+      const s = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')) as {
+        pid?: number;
+        sessionId?: string;
+      };
+      return s.sessionId === id && !!s.pid && process.kill(s.pid, 0);
+    } catch {
+      return false; // it has exited
+    }
+  });
+}
 async function shut(app: App, id: string) {
   const draft = app.clis.get(id)?.draft;
   if (draft) drafts.set(id, draft);
@@ -435,7 +465,7 @@ export const merge: Part = {
     const why = refusal(app.list(), from, into);
     if (why) return no(why);
     if (app.resting.has(from) || app.resting.has(into))
-      return no('One of them is being cut. Merge when that is done.');
+      return no('One of them is being merged, or was merged already.');
     for (const id of [from, into]) app.resting.add(id); // neither is started again until this is over
     const mine: Now = (now = { a: from, b: into, says: 'Starting' });
     try {
