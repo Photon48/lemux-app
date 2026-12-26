@@ -948,13 +948,13 @@ function moveTo(name, group) {
   drawn.delete($('#viewer-head')); // a refused move leaves the list on the status it has
   return change('move', { spec: name, group });
 }
-// dropped on the working area: the open session can read it, and is pointed at it as at a dropped file
+// dropped on the working area: the open session can read it, and its name goes into the prompt
 const bringSpec = guard(async (name) => {
   const into = st.cur;
   const s = specBy(name);
   if (!canRead(s, into)) await api('/api/workshop/read', { spec: name, session: into, on: true });
   void loadShop();
-  if (into === st.cur) insertPath(s.file);
+  await bring(into, [{ spec: s.name }]);
 });
 
 // ---------- questions ----------
@@ -1746,17 +1746,23 @@ $('#arch-older').onclick = (e) => {
   );
 };
 // ---------- bringing things in ----------
-// Files and folders dropped on the conversation are typed into the CLI as their path, as a
-// drop on a terminal is; a session dragged from the list goes in as a reference to it.
+// Whatever is brought into the conversation is typed into the CLI as a short name, such as
+// [image 1] or [session: Motor]. The server gives the name, and tells cc what it stands for
+// when the message is sent.
 function insert(text) {
   closeSpec(); // what came in is under it
   cli?.type?.(text + ' ');
 }
-const refer = (s, file) => insert(`the session “${s.title}” (its transcript: ${file})`);
-const insertPath = (p) => insert(/\s/.test(p) ? `"${p}"` : p);
+// each thing: { path }, { spec: its name }, { session: its id } or { artifact: its key }
+async function bring(into, things) {
+  if (!into) throw new Error('Open a session first');
+  const { aliases } = await api('/api/workshop/alias', { id: into, things });
+  if (into === st.cur) insert(aliases.join(' '));
+}
 // The page is not told where a file lives, so the server finds it again; one
 // it cannot find is copied into the project instead.
 const attach = guard(async (things) => {
+  const into = st.cur;
   const items = await Promise.all(
     things.map(async ({ file, entry }) =>
       entry?.isDirectory
@@ -1785,7 +1791,7 @@ const attach = guard(async (things) => {
       });
       p = (await api('/api/upload', { name: items[n].name, data })).path;
     }
-    if (p) insertPath(p);
+    if (p) await bring(into, [{ path: p }]);
   }
 });
 const main = $('.main');
@@ -1815,8 +1821,12 @@ const bringIn = guard(async (list) => {
   const made = await Promise.allSettled(list.map((s) => api('/api/snapshot', { id: into, of: s.id })));
   unpick();
   const failed = made.find((m) => m.status === 'rejected');
-  if (into === st.cur)
-    for (const [n, m] of made.entries()) if (m.status === 'fulfilled') refer(list[n], m.value.file);
+  const came = list.filter((_, n) => made[n].status === 'fulfilled');
+  if (came.length)
+    await bring(
+      into,
+      came.map((s) => ({ session: s.id }))
+    );
   if (failed) throw failed.reason;
   $('#toast').classList.remove('on');
 });
@@ -1826,6 +1836,12 @@ new EventSource('/api/events').onmessage = (m) => {
   const e = JSON.parse(m.data);
   if (e.type === 'state') void loadList();
   if (e.type === 'workshop') void loadShop();
+  // a name in a message just sent that is none of the session's: edited by hand, most likely
+  if (e.type === 'broken')
+    toast(
+      `${e.names.join(', ')} ${e.names.length > 1 ? 'stand' : 'stands'} for nothing. cc was told to ask you.`,
+      8000
+    );
 };
 addEventListener('focus', () => void loadList());
 // nothing tells the page what a CLI is doing, so the page looks
@@ -1864,8 +1880,7 @@ window.lemux = {
   confirmed,
   menu,
   open,
-  insert,
-  insertPath,
+  bring: guard(bring),
   loadList: () => loadList(),
   artIcon,
   turnEl,

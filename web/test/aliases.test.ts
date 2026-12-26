@@ -81,7 +81,14 @@ test('in a message: the ones it has, once each, and the ones that were broken', 
     ['[image 1]'],
     ['[spec: frame layout'],
   ]);
-  const others = ['[Image #1]', '[image](x.png)', '[file](a.md)', '[ ] todo', '[session notes]', '[widget: x]'];
+  const others = [
+    '[Image #1]',
+    '[image](x.png)',
+    '[file](a.md)',
+    '[ ] todo',
+    '[session notes]',
+    '[widget: x]',
+  ];
   for (const other of others) assert.deepEqual(inMessage(other), [[], []], other);
 });
 test('what cc is told', () => {

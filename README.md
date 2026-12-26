@@ -58,9 +58,10 @@ words stay lit, with a link to the side quest.
 
 ### Let one session read another
 
-Drag a session into the terminal. Its name and the path to its transcript are
-typed in for you, so Claude can read what was decided there. Files and folders
-work the same way.
+Drag a session into the terminal. It goes in as a short name, such as
+`[session: Battery pack]`, and Claude is told where its transcript is when you
+send the message, so it can read what was decided there. Files, folders, images,
+specs and artifacts work the same way.
 
 <p align="center">
   <img src="assets/refer.webp" alt="A session dragged from the list into another one, which reads it and applies the same fix." width="100%">
