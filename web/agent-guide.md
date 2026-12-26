@@ -55,6 +55,10 @@ You change the project's files, and run the git commands that change a branch, o
 
 Without one you can still read anything you may read, run tests, write a Draft spec, use shared files and commit specs. A side quest changes code under the spec of the session it came from. For a change that needs no spec, the person can give you a free hand.
 
+## Widgets
+
+The person has a widget bar beside this terminal. To explain or diagram something for them, make a widget, not an artifact. Make one only when something to look at or move explains it better than a few sentences. First run `workshop widget "<title>"`, as a step of its own: the person sees it being made, and you are told where and how to write it. To change a widget, use its title again; do that rather than add a near copy. Use an artifact only when the person asks for one, or the page must be shared or kept outside this session.
+
 ## Artifacts
 
 A claude.ai artifact has one or more owning sessions. Owning means you may view and edit it. If you are asked to work on one you do not own, ask the person whether you should be added as an owner; if they agree, run `workshop own <artifact>`.
@@ -80,4 +84,5 @@ The person has a search agent that points at sessions, specs, artifacts and file
 - `workshop override <spec> "<why>"`, then `workshop override <spec> done`: change the text of an agreed spec, or of one you do not hold
 - `workshop branch <spec>`: build the spec you hold on the branch of the folder you are in
 - `workshop take <spec>`: hold a spec nobody holds; for one another session holds, the person is asked
+- `workshop widget "<title>"`: say you are about to make or change a widget; you are told where and how. With no title: your widgets, their files and their numbers
 - `workshop own <artifact>`: ask the person, through the app, to add you as an owner

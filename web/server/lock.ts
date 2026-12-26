@@ -74,6 +74,13 @@ function branchAt(f: string, x: World): string | undefined {
     .filter((t) => under(f, t.path))
     .sort((a, b) => b.path.length - a.path.length)[0]?.name;
 }
+// A session writes its own widgets, and no other session's.
+function notMine(f: string, x: World): string {
+  const all = path.join(real(x.main), '.lemux', 'widgets');
+  return under(f, all) && !under(f, path.join(all, x.me))
+    ? 'Refused. Those are the widgets of another session. To make or change one of yours, run: workshop widget "<title>"'
+    : '';
+}
 // code follows the spec: may this session change a file on that branch?
 function build(f: string, x: World): string {
   const branch = branchAt(f, x);
@@ -100,6 +107,8 @@ function movedTo(spec: W.Place, x: World): string {
 function file(at: string, writing: boolean, x: World, text?: string): Verdict {
   const f = real(at);
   if (writing && f === real(x.store)) return { deny: RECORDS };
+  const theirs = writing && notMine(f, x);
+  if (theirs) return { deny: theirs };
   const wrong = stray(f, x);
   if (wrong) return { deny: wrong };
   const spec = W.place(x.main, f);
@@ -222,6 +231,8 @@ function shell(command: string, x: World, cwd: string): Verdict {
   const writes = WRITES.test(command) || COPIES.test(command);
   for (const { file: f, into } of all) {
     if (f === store) return { deny: RECORDS };
+    const theirs = (into || writes) && notMine(f, x);
+    if (theirs) return { deny: theirs };
     const wrong = stray(f, x);
     if (wrong) return { deny: wrong };
     const spec = W.place(x.main, f);

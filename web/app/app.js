@@ -1262,7 +1262,8 @@ function renderHead() {
 // ---------- highlights ----------
 // The words a side quest started from, found again in what cc wrote, whatever
 // whitespace the lines they are drawn on put between them.
-const wordsRe = (excerpt) => new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'));
+const wordsRe = (excerpt, flags = '') =>
+  new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'), flags);
 // the side quests started from this session's words, and the words this session itself came from
 function spots() {
   const me = byId(st.cur);
@@ -1531,9 +1532,8 @@ function lightCli() {
     cli.marks.push(...[marker, d].filter(Boolean));
     return d;
   };
-  for (const [to, arrow] of spots()) {
-    const m = wordsRe(to.excerpt).exec(text);
-    if (!m) continue;
+  // `look`: how the words are lit. `run`: a click on them does it too
+  const light = (m, look, className, title, run, onWords, ...kids) => {
     let first = -1;
     lines.forEach(([y, at], n) => {
       const stop = (lines[n + 1]?.[1] ?? text.length) - 1;
@@ -1541,22 +1541,56 @@ function lightCli() {
       const b = Math.min(m.index + m[0].length, stop);
       while (a < b && text[a] === ' ') a++; // not the indent of a wrapped line
       if (a >= b) return;
-      mark(y, a - at, b - a, { backgroundColor: '#5a4710', foregroundColor: '#ffd978' });
+      const lit = mark(y, a - at, b - a, look);
+      if (onWords)
+        lit?.onRender((el) => {
+          el.classList.add('chat-link');
+          el.title = title;
+          el.onmousedown = (e) => e.stopPropagation(); // the CLI is not clicked as well
+          el.onclick = run;
+        });
       if (first < 0) first = y;
     });
     // The way into the side quest (or back) sits in the margin beside the line the
     // words start on, so it never covers what the CLI wrote; it opens out on hover.
     const row = first - buf.viewportY;
-    if (row < 0 || row >= x.rows) continue;
-    const pill = h(
-      'button',
-      { className: 'sq cli-pill', title: to.title, onclick: () => open(to.id) },
-      arrow.trim(),
-      h('span', { textContent: ' ' + to.title })
-    );
+    if (row < 0 || row >= x.rows) return;
+    const pill = h('button', { className: 'sq cli-pill ' + className, title, onclick: run }, kids);
     pill.style.top = screen.offsetTop + (row * screen.clientHeight) / x.rows + 'px';
     $('#cli-body').append(pill);
+  };
+  for (const [to, arrow] of spots()) {
+    const m = wordsRe(to.excerpt).exec(text);
+    const look = { backgroundColor: '#5a4710', foregroundColor: '#ffd978' };
+    if (m)
+      light(
+        m,
+        look,
+        '',
+        to.title,
+        () => open(to.id),
+        false,
+        arrow.trim(),
+        h('span', { textContent: ' ' + to.title })
+      );
   }
+  // the names of widgets, each a way to it
+  for (const to of window.lemux?.chatLinks?.() ?? [])
+    for (const m of text.matchAll(wordsRe(to.text, 'g'))) {
+      const look = to.dim
+        ? { backgroundColor: '#1c232b', foregroundColor: '#94a3b3' }
+        : { backgroundColor: '#163a38', foregroundColor: '#5fc9c2' };
+      light(
+        m,
+        look,
+        `wpill${to.dim ? ' dim' : ''}`,
+        to.title,
+        to.run,
+        true,
+        '◧',
+        h('span', { textContent: ' ' + to.title })
+      );
+    }
 }
 // Highlight something in the terminal and the same bar offers a side quest on
 // it, unless it is what the person is typing themselves.
@@ -1826,6 +1860,7 @@ new EventSource('/api/events').onmessage = (m) => {
   const e = JSON.parse(m.data);
   if (e.type === 'state') void loadList();
   if (e.type === 'workshop') void loadShop();
+  if (e.type === 'widgets') window.lemux.emit('widgets', e.id);
 };
 addEventListener('focus', () => void loadList());
 // nothing tells the page what a CLI is doing, so the page looks
@@ -1877,12 +1912,13 @@ window.lemux = {
   change,
   moveTo,
   lightHeld,
+  lightCli,
   foldOf: (key) => opened[key], // undefined: never folded or unfolded by the person
   keepFold,
   on: (what, fn) => (heard[what] ??= []).push(fn),
   emit: (what, ...a) => (heard[what] ?? []).forEach((fn) => fn(...a)),
 };
-for (const part of ['shared', 'merge', 'search', 'nudges']) {
+for (const part of ['shared', 'widgets', 'merge', 'search', 'nudges']) {
   document.head.append(h('link', { rel: 'stylesheet', href: `/parts/${part}.css` }));
   await import(`/parts/${part}.js`);
 }

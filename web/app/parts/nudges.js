@@ -84,6 +84,12 @@ const NUDGES = [
       `Only this session can use “${st.shop.artifacts.find((a) => a.key === key).title}”. Drag it to Shared, or use its ⋯, to give it to every session.`,
   },
   {
+    kind: 'widget',
+    about: (s) =>
+      !localStorage.getItem('lemux-widget-mentioned') && document.querySelector('#widgets .wbody') && s.id,
+    says: () => 'Drag a widget onto the terminal to ask cc about it. Click it first to use its controls.',
+  },
+  {
     kind: 'ask',
     about: () => st.sessions.filter((x) => !x.archived).length >= 6 && 'ask',
     says: () => 'Lost track of where something is? Ask lemux, top left, points at the session, spec or file.',
@@ -118,5 +124,5 @@ function render() {
     h('button', { className: 'x', textContent: 'Got it', onclick: () => close(tip.kind, about) })
   );
 }
-for (const what of ['head', 'shop', 'list']) L.on(what, render);
+for (const what of ['head', 'shop', 'list', 'widgets-drawn']) L.on(what, render);
 render();

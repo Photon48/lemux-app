@@ -443,3 +443,14 @@ test('what the CLI reads as a refusal carries the reason', () => {
     permissionDecisionReason: 'Refused. No.',
   });
 });
+
+// ---------- widgets ----------
+test('a session writes its own widgets with no spec, and no other session’s', () => {
+  const of = (id: string, name: string) => path.join(main, '.lemux', 'widgets', id, name);
+  allowed(write('B', of('B', 'flight.html')));
+  allowed(run('B', `echo '{}' > ${of('B', 'numbers.json')}`));
+  refused(write('B', of('A', 'flight.html')), /widgets of another session/);
+  refused(run('B', `echo '{}' > ${of('A', 'numbers.json')}`), /widgets of another session/);
+  refused(run('B', `rm ${of('A', 'flight.html')}`), /widgets of another session/);
+  allowed(read('B', of('A', 'flight.html')));
+});

@@ -147,41 +147,48 @@ a.schip:hover {
   background: var(--bg);
 }
 
-/* ---- the Shared column ---- */
+/* ---- the bar on the right: widgets, and the project's specs with what is shared ---- */
 .shared {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   background: var(--panel);
   border-left: 1px solid var(--line);
 }
-.shared .rail {
-  width: 100%;
-  height: 100%;
+.shared .tabs {
+  flex: 1;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+}
+.shared .tab {
   padding: 14px 0;
   writing-mode: vertical-rl;
-  font: 600 11px/1 var(--body);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font: 600 12px/28px var(--body);
   color: var(--ink-2);
+  white-space: nowrap;
 }
-.shared .rail:hover {
+.shared .tab:hover {
   color: var(--accent);
 }
-.shared .rail b {
-  writing-mode: horizontal-tb;
-  font: 11px var(--mono);
+.shared .tab.new {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.shared .fold {
+  display: none;
 }
 .shared .panel {
   display: none;
+  flex: 1;
   flex-direction: column;
-  width: 270px;
-  height: 100%;
+  min-height: 0;
   padding: 10px 12px;
   overflow-y: auto;
   background: var(--panel);
+}
+.shared #widgets {
+  background: var(--bg);
 }
 /* the specs, moved here from the left bar: one more list of the panel, scrolled with it */
 .shared #specs-sec {
@@ -221,23 +228,72 @@ a.schip:hover {
   overflow: visible;
 }
 .shared.open {
-  width: auto;
+  width: 330px;
 }
-.shared.open .rail {
-  display: none;
+.shared.open .tabs {
+  flex: none;
+  flex-direction: row;
+  border-bottom: 1px solid var(--line);
 }
-.shared.open .panel,
-.shared.peek .panel {
+.shared.open .tab {
+  padding: 0 14px;
+  writing-mode: horizontal-tb;
+  line-height: 38px;
+}
+.shared.open .tab[aria-selected='true'] {
+  color: var(--ink);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.shared.open .fold {
+  display: block;
+  margin-left: auto;
+  padding: 0 14px;
+  color: var(--ink-2);
+}
+.shared.open[data-tab='widgets']:not(.peek) #widgets,
+.shared.open[data-tab='specs'] #specs-shared,
+.shared.peek #specs-shared {
   display: flex;
 }
 /* opened by something held over it: it lies over the page */
-.shared.peek .panel {
+.shared.peek:not(.open) #specs-shared {
   position: absolute;
   top: 0;
   right: 0;
   z-index: 20;
+  width: 330px;
+  height: 100%;
   border-left: 1px solid var(--line);
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
+}
+/* a narrow window: under the terminal */
+@media (max-width: 800px) {
+  .app {
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  }
+  .shared,
+  .shared.open {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .shared.open {
+    height: 50vh;
+  }
+  .shared:not(.open) .tabs {
+    flex-direction: row;
+  }
+  .shared:not(.open) .tab {
+    padding: 0 14px;
+    writing-mode: horizontal-tb;
+    line-height: 38px;
+  }
+  .shared.peek:not(.open) #specs-shared {
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    height: 50vh;
+  }
 }
 .shared .shut {
   display: flex;
@@ -298,7 +354,7 @@ a.schip:hover {
 }
 .shared.peek.can::after {
   left: auto;
-  width: 224px;
+  width: 324px;
 }
 .shared.over::after {
   border: 2px solid var(--accent);

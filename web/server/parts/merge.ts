@@ -423,6 +423,7 @@ async function mergeThem(app: App, a: string, b: string, code?: Code) {
     const note = code ? await bringCode(app, a, b, code) : '';
     app.save((s) => fold(s, a, b));
     app.reshape((w) => W.merge(w, a, b));
+    app.merged(a, b);
     app.unask(a);
     drafts.delete(a);
     app.resting.delete(b); // A rests for good

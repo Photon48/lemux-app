@@ -24,12 +24,20 @@ import { shared } from './parts/shared.js';
 import { closed, merge, mergeNow, draftAfter, reopened } from './parts/merge.js';
 import { firstPrompt } from './parts/first-prompt.js';
 import { search } from './parts/search.js';
+import { widgets, type Shelf } from './parts/widgets.js';
 
 const DIR = fs.realpathSync(process.env.LEMUX_APP_DIR || process.cwd());
 const HOME = path.join(PROJECTS, munge(DIR)); // where Claude Code keeps this folder's transcripts
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, '..', 'app');
-const FILES = path.join(DIR, '.lemux', 'files');
+// A folder of the app's own in the project, which git is told to leave alone.
+function ownFolder(name: string): string {
+  const own = path.join(DIR, '.lemux');
+  fs.mkdirSync(path.join(own, name), { recursive: true });
+  const ignore = path.join(own, '.gitignore');
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
+  return path.join(own, name);
+}
 // tinify-claude: the person's own install if there is one, else the copy that came with lemux-app
 const BUNDLED = path.join(HERE, '..', '..', 'vendor');
 const OWN_TINIFY = path.join(os.homedir(), '.claude', 'skills', 'tinify-claude', 'tinify-claude');
@@ -145,6 +153,7 @@ type Store = {
   parent: Record<string, string>;
   marks: Record<string, string>;
   folded: Record<string, string>; // merged: a session → the one it went into; it stays on disk and is never run again
+  widgets?: Record<string, Shelf>; // by session: which of its widgets are in the bar (parts/widgets.ts)
   workshop?: Record<string, unknown>; // by folder: who holds and owns what (workshop.ts)
 };
 const STORE = path.join(LEMUX_DIR, 'app.json');
@@ -229,6 +238,7 @@ function lockSays(me: string, b: Record<string, unknown>): string {
   if (b.hook_event_name === 'Stop') {
     // its turn ended: an override it had open closes
     if (W.holdings(shop(), me).overrides.length) reshape((w) => void W.turnEnded(w, me));
+    for (const part of PARTS) part.stopped?.(me, app);
     return '';
   }
   seeSpecs();
@@ -1377,8 +1387,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
   }
   if (p === '/api/upload') {
     const name = (str(b.name) || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80);
-    fs.mkdirSync(FILES, { recursive: true });
-    const file = path.join(FILES, `${Date.now()}-${name}`);
+    const file = path.join(ownFolder('files'), `${Date.now()}-${name}`);
     fs.writeFileSync(file, Buffer.from(str(b.data), 'base64'));
     return json(res, 200, { path: file });
   }
@@ -1512,6 +1521,8 @@ function serveStatic(res: http.ServerResponse, pathname: string, key = false) {
     res.writeHead(200, {
       'content-type': MIME[path.extname(file)] || 'application/octet-stream',
       'cache-control': 'no-cache', // a reload always gets the page as it is on disk
+      // a widget's frame holds what the page wrote in it, and can be sent nowhere else
+      'content-security-policy': "frame-src 'none'",
     });
     // opened by the app's own link: the page is handed the word that marks a request as the person's
     res.end(
@@ -1818,6 +1829,10 @@ const app = {
   rename,
   replace,
   artNow,
+  ownFolder,
+  merged(from: string, into: string): void {
+    for (const part of PARTS) part.merged?.(from, into, app);
+  },
   // what a session was asking for is no longer asked
   unask: (id: string) => asks.filter((a) => a.by === id).forEach((a) => settle(a.id, false)),
 };
@@ -1839,11 +1854,15 @@ export type Part = {
   // told when a session is deleted or replaced by its tiny copy
   gone?: (id: string, app: App) => void;
   replaced?: (was: string, now: string, app: App) => void;
+  merged?: (from: string, into: string, app: App) => void; // one session went into another
+  stopped?: (id: string, app: App) => void; // its turn ended
+  start?: (app: App) => void; // the app is starting
 };
-const PARTS: Part[] = [shared, merge, search];
+const PARTS: Part[] = [shared, widgets, merge, search];
 
 clipPrograms();
 writeGuide();
 writeLock();
 migrateProgress();
+for (const part of PARTS) part.start?.(app);
 listen(Number(process.env.PORT || 4400));

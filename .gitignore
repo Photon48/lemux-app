@@ -10,6 +10,9 @@ assets-local/
 *.py
 __pycache__/
 
+# what lemux-app keeps in the folder it runs in: dropped files, widgets
+.lemux/
+
 # web app
 web/node_modules/
 
