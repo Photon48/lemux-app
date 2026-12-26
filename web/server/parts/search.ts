@@ -134,7 +134,9 @@ function facts(app: App) {
       ...(s.group.held
         ? { holder: W.holderOf(w, s.name) || 'nobody', readers: w.specs[s.name]?.readers ?? [] }
         : {}),
-      ...(s.progress === undefined ? {} : { percent: s.progress }),
+      ...(w.specs[s.name]?.progress === undefined || s.group.key === 'wip'
+        ? {}
+        : { percent: w.specs[s.name].progress }),
       file: s.file,
     })),
     ...arts.map((a) => ({

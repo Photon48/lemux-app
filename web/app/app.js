@@ -446,13 +446,17 @@ const groupOf = (s) => st.shop.groups.find((g) => g.key === s.group) || {};
 const nameOf = (id) =>
   byId(id)?.title || (id !== st.cur ? 'a session that is gone' : st.fork ? 'new side quest' : 'new session');
 const quoted = (id) => `"${nameOf(id)}"`; // in a question, as the server words them
-const canRead = (s, id) => !groupOf(s).held || s.holder === id || s.readers.includes(id);
-// how far along: what the file says, else what its status says (not started, or all done)
-const sofar = (s) => s.progress ?? { todo: 0, done: 100 }[s.group];
+const canRead = (s, id) => groupOf(s).open || s.holder === id || s.readers.includes(id);
+// How far along: the app's record of it. A Draft has none, and neither has a spec that was never
+// started. It changes while the spec is In progress; in To do and Staging it stands still.
+const sofar = (s) => (s.group === 'wip' ? undefined : (s.progress ?? { done: 100 }[s.group]));
+const still = (s) => s.group === 'todo' || s.group === 'staging';
 const percent = (s) => sofar(s) != null && h('span', { className: 'pct', textContent: `${sofar(s)}%` });
 const progress = (s) =>
-  sofar(s) != null && h('span', { className: 'bar' }, h('i', { style: `width:${sofar(s)}%` }));
-// its status, as a list to pick another from: picking one moves the spec's file to that folder
+  sofar(s) != null &&
+  h('span', { className: 'bar' + (still(s) ? ' still' : '') }, h('i', { style: `width:${sofar(s)}%` }));
+// Its status, as a list to pick another from. A status it cannot go to from here is greyed, and
+// says why: the same table the drag and a session's own command are held to.
 const statusPick = (s) =>
   h(
     'select',
@@ -462,8 +466,56 @@ const statusPick = (s) =>
       onclick: (e) => e.stopPropagation(),
       onchange: (e) => void moveTo(s.name, e.target.value),
     },
-    st.shop.groups.map((g) => h('option', { value: g.key, textContent: g.name, selected: g.key === s.group }))
+    st.shop.groups.map((g) =>
+      h('option', {
+        value: g.key,
+        textContent: g.name,
+        selected: g.key === s.group,
+        disabled: !!s.moves?.[g.key],
+        title: s.moves?.[g.key] || '',
+      })
+    )
   );
+// what is to be seen about a spec beside its name: something wrong with it, or who has its text open
+const mark = (kind, says, why, act) =>
+  h(
+    'span',
+    { className: 'mark ' + kind, title: why },
+    says,
+    act &&
+      h('button', {
+        textContent: act[0],
+        onclick: (e) => {
+          e.stopPropagation();
+          act[1]();
+        },
+      })
+  );
+const marksOf = (s) =>
+  [
+    s.stray &&
+      mark('bad', 'moved outside the app', s.stray.why, [
+        'Put it back',
+        () => change('back', { spec: s.name }),
+      ]),
+    s.twin &&
+      mark(
+        'bad',
+        'two specs have this name',
+        'Two specs with one name share one record. Rename one of them.'
+      ),
+    s.says &&
+      mark(
+        'bad',
+        `its text says a ${s.says === 'status' ? 'status' : 'percent'}`,
+        'A spec’s text says no status and no percent: the folder is the status and the app keeps the percent. Take the line out.'
+      ),
+    s.group === 'doing' && !s.holder && mark('warn', 'no session is building it', 'Drag it onto a session.'),
+    ...(s.overrides ?? []).map((o) =>
+      mark('warn', `text open: ${nameOf(o.by)}`, `Under an override: ${o.why}`)
+    ),
+    s.uncommitted && mark('', 'not committed', 'Its file was moved or changed and is not committed yet.'),
+  ].filter(Boolean);
 
 // drawn again only when what it says has changed: no blink, and no button gone from under a click
 const drawn = new Map();
@@ -479,6 +531,15 @@ async function loadShop() {
   const n = ++shopAsked;
   const j = await api('/api/workshop').catch(() => null);
   if (!j || n !== shopAsked) return;
+  // a session moved a spec since the page last looked: said once, whichever session is open
+  const before = new Map((st.shop.specs ?? []).map((s) => [s.name, s.moved?.at]));
+  if (shopAsked > 1 && st.shop.groups)
+    for (const s of j.specs)
+      if (s.moved && before.get(s.name) !== s.moved.at)
+        toast(
+          `“${nameOf(s.moved.by)}” moved ${s.name} to ${j.groups.find((g) => g.key === s.group).name}`,
+          5000
+        );
   st.shop = j;
   renderShop();
   void readSpec();
@@ -513,11 +574,27 @@ function renderShop() {
   const held = specs.filter((s) => s.holder === st.cur);
   const read = specs.filter((s) => s.readers.includes(st.cur));
   $('#strip-specs').hidden = !specs.length;
-  draw($('#strip-specs'), [st.cur, held, read], () => [
+  const code = st.shop.code?.[st.cur];
+  draw($('#strip-specs'), [st.cur, held, read, code], () => [
     h('span', { className: 'lab', textContent: 'Specs' }),
     ...held.map((s) => specChip(s, percent(s))),
     ...read.map((s) => specChip(s, h('i', { textContent: 'read' }))),
     !held.length && !read.length && h('span', { className: 'lab', textContent: 'none' }),
+    // code follows the spec: open while this session builds a spec that is In progress
+    h('span', { className: 'lab', textContent: 'Code' }),
+    h('span', {
+      className: 'schip code ' + (code ? 'open' : 'shut'),
+      textContent: !code
+        ? 'locked'
+        : code.spec
+          ? `open · ${code.branch || 'main checkout'}`
+          : 'open · free hand',
+      title: !code
+        ? 'This session cannot change the project’s files: it holds no spec that is In progress.'
+        : code.spec
+          ? `It builds ${code.spec}, and can change files on that spec’s branch.`
+          : 'You gave it a free hand: it changes the project with no spec.',
+    }),
   ]);
   renderViewer();
   lightHeld();
@@ -536,7 +613,8 @@ const specRow = (s) =>
         { className: 'under' },
         s.holder && h('span', { className: 'who', textContent: nameOf(s.holder) }),
         progress(s)
-      )
+      ),
+      h('span', { className: 'marks' }, marksOf(s))
     ),
     s
   );
@@ -585,6 +663,7 @@ $('.side').addEventListener('mouseleave', () => {
 const viewer = $('#viewer');
 let viewing = ''; // the spec's name
 let written = ''; // its markdown, as last read
+let past = []; // its history: every move, override and rename
 const under = (on) => ($('#cli').inert = on);
 const openSpec = guard(async (name) => {
   viewing = name;
@@ -594,6 +673,7 @@ const openSpec = guard(async (name) => {
   });
   if (viewing !== name) return;
   written = s.text;
+  past = s.history ?? [];
   hideBar();
   viewer.hidden = false;
   under(true);
@@ -616,7 +696,48 @@ async function readSpec() {
   const s = await api('/api/workshop/spec?name=' + encodeURIComponent(name)).catch(() => null);
   if (!s || viewing !== name) return;
   written = s.text;
+  past = s.history ?? [];
   renderViewer();
+}
+// one line of a spec's history, in words
+const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+function pastLine(e) {
+  const at = e.progress == null ? '' : ` at ${e.progress}%`;
+  const did =
+    e.what === 'move'
+      ? `moved it from ${e.fromName} to ${e.toName}${at}`
+      : e.what === 'override'
+        ? `opened its text under an override: ${e.why}`
+        : e.what === 'put back'
+          ? `put it back in ${e.toName}`
+          : e.what === 'pass'
+            ? `passed it to ${e.to_who}`
+            : e.what === 'rename'
+              ? `renamed it from ${e.why}`
+              : e.what;
+  return h('li', {}, h('span', { className: 'lab', textContent: when(e.at) }), ` ${e.who} ${did}`);
+}
+// renamed by the app, so that it keeps its session, its percent and its history
+function renameSpec(s) {
+  const b = $('#viewer-head .vhead b');
+  const base = s.name.split('/').pop().replace(/\.md$/, '');
+  const input = h('input', { className: 'rn', value: base, ariaLabel: 'The spec’s new name' });
+  const back = () => {
+    drawn.delete($('#viewer-head'));
+    renderViewer();
+  };
+  input.onkeydown = guard(async (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') return back();
+    if (e.key !== 'Enter') return;
+    const r = await api('/api/workshop/rename', { spec: s.name, to: input.value }).finally(back);
+    if (r.name) viewing = r.name;
+    await loadShop();
+  });
+  input.onblur = back;
+  b.replaceChildren(input);
+  input.focus();
+  input.select();
 }
 // the percent is in the header, so its line is not repeated in the text
 const withoutProgress = (t) => {
@@ -637,9 +758,17 @@ function renderViewer() {
       h('b', { title: s.file }, h('span', { textContent: g.folder + '/' }), s.name),
       progress(s),
       percent(s),
+      h('button', { className: 'act', textContent: 'Rename', onclick: () => renameSpec(s) }),
       h('button', { className: 'act', textContent: 'Close', onclick: closeSpec })
     ),
-    h('div', { className: 'strip' }, h('span', { className: 'lab', textContent: 'Status' }), statusPick(s)),
+    h(
+      'div',
+      { className: 'strip' },
+      h('span', { className: 'lab', textContent: 'Status' }),
+      statusPick(s),
+      s.branch && h('span', { className: 'lab', textContent: `built on the branch ${s.branch}` }),
+      marksOf(s)
+    ),
     g.held &&
       h(
         'div',
@@ -653,7 +782,7 @@ function renderViewer() {
         !s.holder &&
           byId(s.last) &&
           h('span', { className: 'lab', textContent: `last edited by ${nameOf(s.last)}` }),
-        h('span', { className: 'lab', textContent: 'Readers' }),
+        !g.open && h('span', { className: 'lab', textContent: 'Readers' }),
         s.readers.map((id) =>
           h(
             'span',
@@ -667,10 +796,21 @@ function renderViewer() {
             })
           )
         ),
-        !s.readers.length && h('span', { className: 'lab', textContent: 'none' })
+        !g.open && !s.readers.length && h('span', { className: 'lab', textContent: 'none' }),
+        g.open && h('span', { className: 'lab', textContent: 'every session can read it' })
       ),
   ]);
-  draw($('#viewer-body'), [s.name, written], () => [md(withoutProgress(written))]);
+  draw($('#viewer-body'), [s.name, written, past], () => [
+    md(withoutProgress(written)),
+    // why it is where it is: every move, override and rename, newest first
+    past.length > 0 &&
+      h(
+        'details',
+        { className: 'past' },
+        h('summary', {}, 'History', h('span', { textContent: past.length })),
+        h('ul', {}, [...past].reverse().map(pastLine))
+      ),
+  ]);
 }
 
 // ---------- dragging a spec ----------
@@ -723,6 +863,9 @@ function dropOn(s, el) {
   if (group) {
     const to = st.shop.groups.find((g) => g.key === group.dataset.group);
     if (!to || to.key === s.group) return null;
+    // not a move the table has: said at the pointer, and again if it is dropped there all the same
+    const no = specBy(s.name)?.moves?.[to.key];
+    if (no) return { el: group, says: no, no: true, run: () => toast(no, 6000) };
     return { el: group, says: `Move to ${to.name}`, run: () => moveTo(s.name, to.key) };
   }
   const work = el.closest('#work');
@@ -802,6 +945,7 @@ function pass(name, to) {
 function moveTo(name, group) {
   keepFold('spec:' + group, true); // seen where it lands
   drawn.delete($('#specs'));
+  drawn.delete($('#viewer-head')); // a refused move leaves the list on the status it has
   return change('move', { spec: name, group });
 }
 // dropped on the working area: the open session can read it, and is pointed at it as at a dropped file
@@ -985,10 +1129,16 @@ function renderList() {
         title: s.state !== 'idle' ? STATES[s.state] : s.live ? 'open here, not working' : '',
       }),
       h('span', { className: 'name', textContent: s.title, title: s.title }),
+      st.shop.free?.includes(s.id) &&
+        h('span', {
+          className: 'free',
+          textContent: 'free hand',
+          title: 'It changes the project with no spec. Take it back from its ⋯.',
+        }),
       h('button', {
         className: 'more',
         textContent: '⋯',
-        title: 'Rename, side quest, compact, archive, delete',
+        title: 'Rename, side quest, compact, free hand, archive, delete',
         onclick: (e) => sessionMenu(s, e),
       })
     );
@@ -1541,6 +1691,10 @@ function sessionMenu(s, e) {
   // deleting a session takes its side quests with it, and theirs
   const under = (id) => st.sessions.filter((x) => x.parent === id).reduce((n, x) => n + 1 + under(x.id), 0);
   const quests = under(s.id);
+  const free = st.shop.free?.includes(s.id);
+  // the specs it holds are left with no session: named before the person says yes
+  const holds = (st.shop.specs ?? []).filter((x) => x.holder === s.id).map((x) => x.name);
+  const trash = quests ? `Trash it and its ${plural(quests, 'side quest')}?` : 'Move to Trash?';
   menu(e.currentTarget, [
     ['Rename', () => rename(s)],
     [
@@ -1559,11 +1713,16 @@ function sessionMenu(s, e) {
         ]
       : []),
     ['Compact', () => askCompact(s.id)],
+    // a free hand: it changes the project with no spec. Off unless the person says so.
+    [
+      free ? 'Take back the free hand' : 'Give a free hand',
+      () => change('free', { session: s.id, on: !free }),
+    ],
     [s.archived ? 'Unarchive' : 'Archive', () => void act('/api/archive', { ids: [s.id], on: !s.archived })],
     [
       'Delete',
       (btn) =>
-        sure(btn, quests ? `Trash it and its ${plural(quests, 'side quest')}?` : 'Move to Trash?', () => {
+        sure(btn, holds.length ? `${trash} It holds ${holds.join(', ')}.` : trash, () => {
           void act('/api/delete', { id: s.id }).then(() => {
             if (s.id === st.cur) fresh();
           });
@@ -1747,6 +1906,7 @@ window.lemux = {
   hideLabel: () => (ghost.hidden = true),
   draw,
   change,
+  moveTo,
   lightHeld,
   foldOf: (key) => opened[key], // undefined: never folded or unfolded by the person
   keepFold,
