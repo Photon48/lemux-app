@@ -78,7 +78,7 @@ What was found on 2026-12-26: lemux-app's own files named a private project that
 Before it is made public, in this order:
 
 1. **The files.** Done 2026-12-26: two mock-ups, one comment and the completed workshop spec are reworded.
-2. **The history.** Done 2026-12-26: every commit was rewritten and force-pushed; a search of the whole history finds nothing. There are no pull requests or issues. Still to do: GitHub keeps the old commits for a while for anyone who has their id, and the local `workshop` branch still has the old wording and must not be pushed.
+2. **The history.** Done 2026-12-26: every commit was rewritten and force-pushed; a search of the whole history finds nothing. There are no pull requests or issues. The cleaned history was then pushed to a fresh GitHub repository, so no old commit is kept there. Still to do: the owner deletes the old copy, renamed `lemux-app-old` and private; the local `workshop` branch still has the old wording and must not be pushed.
 3. **What a text search cannot see.** Still to do: every frame of the README's animations is looked at. `demo.gif` shows the owner's first name and Claude plan: the owner says whether it stays.
 4. **The license.** Done 2026-12-26: `LICENSE`, MIT, and a line in the README.
 5. **The owner makes it public**, or tells a session to.
