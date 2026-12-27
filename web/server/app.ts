@@ -19,6 +19,7 @@ import { dropsOf, insideDir, readyDrops, readyOwn } from './paths.js';
 import { artifactsOf, artifactsAcross, namedIn, isSlug, idInLink } from './artifacts.js';
 import * as W from './workshop.js';
 import * as L from './lock.js';
+import * as G from './saves.js';
 import * as A from './parts/aliases.js';
 import { lastEdited, type Last } from './lastedited.js';
 import { shared } from './parts/shared.js';
@@ -226,6 +227,26 @@ function endTurn(me: string) {
   if (overrides.length || code) reshape((w) => void W.turnEnded(w, me));
   for (const part of PARTS) part.stopped?.(me, app);
 }
+// The hook of a session's CLI. A turn that ended is saved after the hook has its answer: it is
+// not to wait for the network. The next turn waits a little for a save that is still going on,
+// so that no file changes under it.
+const HOOK_WAIT = 4500; // the hook itself gives up after 6 seconds
+async function hooked(me: string, b: Record<string, unknown>): Promise<string> {
+  const what = b.hook_event_name;
+  if (what === 'UserPromptSubmit') {
+    // a turn the person stopped ended with no Stop, and is saved now
+    const saving = Promise.all([afterTurn.get(me), meta(me)?.open === false ? saveTurn(me, false) : null]);
+    await Promise.race([saving, new Promise((go) => setTimeout(go, HOOK_WAIT).unref())]);
+  }
+  const says = lockSays(me, b);
+  if (what === 'Stop') {
+    const saving = new Promise((go) => setImmediate(go)).then(() => saveTurn(me, true));
+    afterTurn.set(me, saving);
+    void saving.finally(() => afterTurn.get(me) === saving && afterTurn.delete(me));
+  }
+  return says;
+}
+const afterTurn = new Map<string, Promise<void>>(); // by session: the save its last turn set off
 // a session's CLI is about to use a tool: may it?
 function lockSays(me: string, b: Record<string, unknown>): string {
   if (b.hook_event_name === 'UserPromptSubmit') {
@@ -470,6 +491,14 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
   const specs = W.specsIn(DIR);
   const quoted = (id: string) => `"${titleOf(id)}"`;
   const pct = (name: string) => (w.specs[name]?.progress === undefined ? '' : `, ${w.specs[name].progress}%`);
+  // the last checkpoint: where a session that takes the spec over goes on from
+  const kept = (name: string) => {
+    const c = w.specs[name]?.checkpoints?.at(-1);
+    const at = c && new Date(c.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+    return c
+      ? `\n    last checkpoint: ${c.percent}%${c.note ? `, "${c.note}"` : ''}, ${at}, commit ${c.commit.slice(0, 9)}`
+      : '';
+  };
   const spec = (name: string) => {
     const s = specs.find((x) => x.name === name);
     return s ? `${name} (${s.group.name}${pct(name)})` : `${name} (its file is gone)`;
@@ -487,7 +516,7 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
       names.map((n) => `  ${show(n)}`).join('\n');
     return [
       `You are ${quoted(me)}.`,
-      mine.holds.length ? `You hold:\n${list(mine.holds, spec)}` : 'You hold no spec.',
+      mine.holds.length ? `You hold:\n${list(mine.holds, (n) => spec(n) + kept(n))}` : 'You hold no spec.',
       ...(mine.overrides.length
         ? [`Open for you to change the text of, under an override:\n${list(mine.overrides, spec)}`]
         : []),
@@ -566,7 +595,7 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
       })
       .join('\n');
   }
-  if (!['take', 'move', 'progress', 'override', 'branch'].includes(todo))
+  if (!['take', 'move', 'progress', 'back', 'override', 'branch'].includes(todo))
     return `workshop: no such request: ${todo}. Run "workshop help".`;
   if (!found.length)
     return `Refused. No spec is called ${said}. The specs: ${specs.map((s) => s.name).join(', ') || 'none yet'}`;
@@ -574,29 +603,35 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
     return `Refused. More than one spec fits ${said}: ${found.map((s) => s.file).join(', ')}. Name one.`;
   const [s] = found;
   const more = (q.get('more') || '').trim();
+  const extra = (q.get('note') || '').trim(); // a checkpoint's note, or the spec's one line on main
   if (todo === 'move') {
     const to = W.groupCalled(more);
     if (!to)
       return `workshop: say which status. For example: workshop move ${s.name} ${W.WORD.todo}. The statuses: ${Object.values(W.WORD).join(', ')}`;
-    const no = await moveSpec(s, to, me, { branch: here });
+    const { no, says } = await moveSpec(s, to, me, { branch: here, subject: extra });
     if (no) return no;
     const now = W.specsIn(DIR).find((x) => x.name === s.name);
     const mine = W.holderOf(shop(), s.name) === me;
     return [
       `Moved. ${s.name} is ${to.name} now, at ${now?.file ?? path.join(DIR, to.folder, s.name)}.`,
-      to.key === 'doing' ? `It is built on the branch ${here.name}: you can change code there now.` : '',
       to.key === 'wip' && mine ? 'You hold it and can edit it freely.' : '',
       to.key === 'todo' ? `Its text is agreed: to change it, run: workshop override ${s.name} "<why>"` : '',
+      to.key === 'staging' ? 'It is ready for the person, who reads it and merges it.' : '',
+      says,
     ]
       .filter(Boolean)
       .join(' ');
   }
-  if (todo === 'progress') {
+  if (todo === 'progress' || todo === 'back') {
     const n = /^\d{1,3}%?$/.test(more) ? Number(more.replace('%', '')) : NaN;
     const no = W.mayProgress(w, me, s, n, titleOf);
     if (no) return no;
-    reshape((x) => W.setProgress(x, s.name, n));
-    return `${s.name} is at ${n}%.${n === 100 ? ` When its pull request is open, run: workshop move ${s.name} ${W.WORD.staging}` : ''}`;
+    try {
+      return todo === 'back' ? await goBack(s.name, n, me) : await checkpoint(s.name, n, extra);
+    } catch (e) {
+      if (e instanceof G.No) return `Refused. ${e.message}`;
+      throw e;
+    }
   }
   if (todo === 'override') {
     if (more === 'done')
@@ -625,7 +660,9 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
       );
     if (s.group.key !== 'doing')
       return `Refused. ${s.name} is ${s.group.name}. A spec is built on a branch while it is In progress.`;
-    reshape((x) => void ((x.specs[s.name] ??= { readers: [] }).branch = here.name));
+    if (here.def && w.specs[s.name]?.branch !== here.name && (await repo()))
+      return `Refused. ${s.name} has a branch of its own, and this is the main folder.`;
+    reshape((x) => W.builtOn(x, s.name, here.name));
     return `${s.name} is built on the branch ${here.name} now, in ${here.path}. You can change code there.`;
   }
   if (W.holderOf(w, s.name) === me) return `You already hold ${s.name}.`;
@@ -703,7 +740,10 @@ function specRow(s: W.SpecFile, w = shop(), all = W.specsIn(DIR)) {
     ...(stray ? { stray } : {}),
     ...(lines ? { says: lines } : {}),
     ...(all.filter((x) => x.name === s.name).length > 1 ? { twin: true } : {}),
-    ...(uncommitted.has(s.file) ? { uncommitted: true } : {}),
+    // what the app's git did last for it: said while it has a branch, and gone once it is merged
+    ...(s.group.held && s.group.key !== 'wip'
+      ? { saved: r?.saved, unsent: r?.unsent, collision: r?.collision, pr: r?.pr }
+      : {}),
   };
 }
 // a status or percent line that got into a spec's text past the lock
@@ -723,31 +763,6 @@ function unsaidIn(file: string): string {
   } catch {
     return '';
   }
-}
-// Specs moved or changed and not committed yet: the app does not commit, it says so.
-let uncommitted = new Set<string>();
-let uncommittedAt = 0;
-async function lookUncommitted() {
-  if (Date.now() - uncommittedAt < 4000) return;
-  uncommittedAt = Date.now();
-  const out = await git(
-    DIR,
-    'status',
-    '--porcelain',
-    '-z',
-    '--untracked-files=all',
-    '--',
-    ...W.GROUPS.map((g) => g.folder)
-  ).catch(() => null);
-  if (out === null) return;
-  const before = [...uncommitted].sort().join('\n');
-  uncommitted = new Set(
-    out
-      .split('\0')
-      .filter((l) => l.length > 3 && !l.startsWith('D') && l[1] !== 'D')
-      .map((l) => path.join(DIR, l.slice(3)))
-  );
-  if ([...uncommitted].sort().join('\n') !== before) broadcast({ type: 'workshop' });
 }
 // The app looks at where every spec is: one moved outside it is taken as moved where the
 // table allows that, and marked where it does not.
@@ -773,7 +788,6 @@ function seeSpecs() {
 }
 function workshopNow() {
   seeSpecs();
-  void lookUncommitted();
   const w = shop();
   const specs = W.specsIn(DIR);
   return {
@@ -849,67 +863,314 @@ function mayGo(
     more.hint ?? false
   );
 }
-// the pull request of a branch, as GitHub has it: asked only for a move to Completed
-function prOf(branch: string): Promise<W.Facts['pr']> {
-  const def = branchesNow.find((b) => b.def)?.name;
-  if (!branch || branch === def) return Promise.resolve('none');
-  return new Promise((done) =>
-    execFile(
-      'gh',
-      ['pr', 'list', '--head', branch, '--state', 'all', '--json', 'state', '--limit', '20'],
-      { cwd: DIR, timeout: 8000 },
-      (e, out) => {
-        let states: string[] = [];
-        try {
-          states = e ? [] : (JSON.parse(out) as { state: string }[]).map((x) => x.state);
-        } catch {
-          /* no answer: the project is taken to have no pull requests */
-        }
-        done(states.includes('OPEN') ? 'open' : states.includes('MERGED') ? 'merged' : 'none');
-      }
-    )
-  );
-}
+// The project's repository, looked up when it is needed: nothing when the folder is not one.
+const repo = () => G.repoOf(DIR);
+const refusal = (no: string) => ({ no, says: '' });
+type Moved = { no: string; says: string }; // `no`: why it did not move; `says`: what else there is to know
+const moving = new Set<string>(); // the specs being moved now: the git of a move takes seconds
 // `by`: the person, or the session that asks. `holder`: the session the person
-// starts it with. `branch`: where a session ran the command. Nothing when it
-// moved, else why it did not, in words.
-async function moveSpec(
-  s: W.SpecFile,
-  to: W.Group,
-  by: W.Who,
-  more: { holder?: string; branch?: Branch } = {}
-): Promise<string> {
+// starts it with. `branch`: where a session ran the command. `subject`: its one line on main.
+type How = { holder?: string; branch?: Branch; subject?: string };
+async function moveSpec(s: W.SpecFile, to: W.Group, by: W.Who, more: How = {}): Promise<Moved> {
+  if (moving.has(s.name)) return refusal(`Refused. ${s.name} is being moved now.`);
+  moving.add(s.name);
+  try {
+    return await moveNow(s, to, by, more);
+  } catch (e) {
+    if (e instanceof G.No) return refusal(`Refused. ${e.message}`);
+    throw e;
+  } finally {
+    moving.delete(s.name);
+  }
+}
+async function moveNow(s: W.SpecFile, to: W.Group, by: W.Who, more: How): Promise<Moved> {
   const w = shop();
-  const mine = W.isSession(by) ? W.mayMoveBy(w, s.name, by, titleOf) : '';
-  if (mine) return mine;
+  const asks = W.isSession(by);
+  const mine = asks ? W.mayMoveBy(w, s.name, by, titleOf) : '';
+  if (mine) return refusal(mine);
+  const r: Partial<W.SpecRec> = w.specs[s.name] ?? {};
+  const g = await repo();
   // who would build it: the session named, the one that has it, or the session asking
-  const holder = more.holder ?? (W.holderOf(w, s.name) || (W.isSession(by) ? by : ''));
-  const branch = to.key === 'doing' ? (more.branch ?? (holder ? branchOf(holder) : undefined)) : undefined;
+  const holder = more.holder ?? (W.holderOf(w, s.name) || (asks ? by : ''));
+  const works = more.branch ?? (holder ? branchOf(holder) : undefined);
   const needs = W.rule(s.group.key, to.key);
-  const pr = 'merged' in needs && needs.merged ? await prOf(w.specs[s.name]?.branch ?? '') : 'none';
-  const no = mayGo(s, to, w, { holder, branch, pr, hint: W.isSession(by) });
-  if (no) return no;
+  const merging = 'merged' in needs && !!needs.merged;
+  // the branch of its own that it is built on. One built in the main folder has nothing to merge
+  const own = g && r.branch && r.branch !== g.main ? r.branch : '';
+  const where = merging && own ? await G.whereIs(g!, own, r.pr) : 'none';
+  // the person's move is the merge, so an open pull request does not stop it
+  const pr = where === 'open' && !asks ? 'merged' : where;
+  // one with no folder to work in yet is given one
+  const site = to.key === 'doing' ? { branch: works?.path || !g ? works : branchesNow[0] } : {};
+  const no = mayGo(s, to, w, { holder, pr, hint: asks, ...site });
+  if (no) return refusal(no);
   const there = path.join(DIR, to.folder, s.name);
-  if (fs.existsSync(there)) return `Refused. ${to.name} already has a spec called ${s.name}.`;
+  if (fs.existsSync(there)) return refusal(`Refused. ${to.name} already has a spec called ${s.name}.`);
+
+  // the git the move implies. What it cannot do it throws, and then nothing has moved
+  let branch = to.key === 'doing' ? works?.name : undefined;
+  let subject = r.subject;
+  let number = r.pr;
+  let says = '';
+  if (g && to.key === 'doing' && s.group.key === 'todo') {
+    const free =
+      works && !works.def && works.path && !W.branchTaken(w, works.name, s.name) ? works : undefined;
+    const had = free ?? branchesNow.find((b) => b.name === own && b.path);
+    const at = await G.start(g, s.name, W.ONE_COPY, {
+      ...(had ? { folder: { branch: had.name, path: had.path } } : {}),
+      branch: own,
+      pr: had && had.name !== own ? undefined : r.pr,
+    });
+    branch = at.branch;
+    number = at.pr;
+    says = `It is built on the branch ${at.branch}, in the folder ${at.path}. Work there: you can change code in that folder now. The app saves it, so you commit and push nothing.`;
+  } else if (g && to.key === 'doing') {
+    branch = r.branch;
+    if (own && g.hub && number) await g.hub.draft(number, true);
+  } else if (g && own && s.group.key === 'doing' && !merging) {
+    // out of In progress: what was done so far is kept
+    const at = folderOf(own);
+    if (to.key === 'staging') {
+      if (more.subject) {
+        const bad = G.badSubject(more.subject);
+        if (bad) return refusal(`Refused. That is not a line for the project's history. ${bad}`);
+        subject = more.subject;
+      }
+      if (!subject && asks)
+        return refusal(
+          `Refused. Say in one line what was built. It is the pull request's title and the spec's one commit on ${g.main}. For example: workshop move ${s.name} staging "feat(ui): add dark mode"`
+        );
+      subject ??= G.fallbackSubject(s.name);
+      number = (await toStaging(g, s.name, at, subject)) ?? number;
+      says = g.hub ? `Its pull request, number ${number}, is ready to be read.` : '';
+    } else if (at)
+      await inFolder(at.path, async () => noted(s.name, at, g, await G.save(g, at, saying(s.name), false)));
+  } else if (g && own && merging && where === 'open') {
+    subject ??= G.fallbackSubject(s.name);
+    // straight from In progress: it goes through what Staging would have done
+    if (s.group.key === 'doing') number = (await toStaging(g, s.name, folderOf(own), subject)) ?? number;
+    await G.squash(g, own, subject, W.ONE_COPY, number);
+  }
+  const behind = g && merging && own ? await G.bringUp(g) : '';
+
   fs.mkdirSync(path.dirname(there), { recursive: true });
   fs.renameSync(s.file, there);
   try {
     reshape(
-      (x) =>
+      (x) => {
         W.move(x, s.name, s.group.key, to.key, by, {
           ...(more.holder ? { holder: more.holder } : {}),
-          ...(branch ? { branch: branch.name } : {}),
-        }),
+          ...(branch !== undefined ? { branch } : {}),
+        });
+        const now = x.specs[s.name];
+        if (number && own + (branch ?? '')) now.pr = number;
+        if (subject) now.subject = subject;
+        if (merging && own && where !== 'none') now.tidy = true;
+        // started by the person: the session was not there to be told where
+        if (!asks && says && to.key === 'doing' && holder)
+          W.note(x, holder, `The person started ${s.name} with you. ${says}`);
+      },
       to.key === 'done'
         ? 'it is Completed'
-        : `${W.isSession(by) ? `"${titleOf(by)}"` : 'the person'} started it with another session`
+        : `${asks ? `"${titleOf(by)}"` : 'the person'} started it with another session`
     );
   } catch (e) {
     fs.renameSync(there, s.file); // all of the move, or none of it
     throw e;
   }
-  uncommittedAt = 0;
-  return '';
+  branchesAt = 0;
+  if (g && merging && own) {
+    // it is merged and Completed whatever comes of the rest, which is said and not undone
+    const filed = await G.fileSpec(
+      g,
+      s.name,
+      to.folder,
+      W.GROUPS.map((x) => x.folder)
+    ).catch((e: Error) => `The spec could not be committed on ${g.main}: ${e.message}.`);
+    says = [behind && `The main folder could not be brought up to date: ${behind}.`, filed]
+      .filter(Boolean)
+      .join(' ');
+    void tidyUp().catch((e: Error) => console.error(e.message));
+  }
+  return { no: '', says };
+}
+
+// ---------- what the app saves ----------
+// A save commits a spec's folder and sends it: when its percent is set, when a turn of a session
+// that builds it ends, and when it moves. One at a time in a folder.
+const folderOf = (branch: string): G.Folder | undefined => {
+  const b = branchesNow.find((x) => x.name === branch && x.path && !x.def);
+  return b && { branch: b.name, path: b.path };
+};
+const saving = new Map<string, Promise<unknown>>(); // by folder: the last save asked for
+function inFolder<T>(folder: string, work: () => Promise<T>): Promise<T> {
+  const next = (saving.get(folder) ?? Promise.resolve()).catch(() => undefined).then(work);
+  saving.set(folder, next);
+  const done = () => saving.get(folder) === next && saving.delete(folder);
+  next.then(done, done);
+  return next;
+}
+const saying = (name: string, percent?: number, note = '') =>
+  `chore: save ${G.wordsOf(name)}${percent === undefined ? '' : ` at ${percent}%`}${note ? `, ${note}` : ''}`;
+// what came of a save goes on the record; what its session is to be told of it is returned
+function noted(name: string, at: G.Folder, g: G.Repo, x: G.Saved): string[] {
+  let tell: string[] = [];
+  const now = shop().specs[name];
+  const same =
+    !x.made &&
+    !x.open &&
+    now?.saved &&
+    (now.unsent ?? '') === x.unsent &&
+    (now.skipped ?? []).join() === x.skipped.join() &&
+    (!x.collision || x.collision.join() === (now.collision ?? []).join());
+  if (!same)
+    reshape((w) => {
+      tell = W.saved(w, name, x, { folder: at.path, main: g.main, merge: G.mergeLine(g) });
+    });
+  return tell;
+}
+// the spec's own folder, for a spec that is built in one
+async function building(name: string): Promise<{ g: G.Repo; at: G.Folder } | undefined> {
+  await branches();
+  const g = await repo();
+  const at = folderOf(shop().specs[name]?.branch ?? '');
+  return g && at && at.branch !== g.main ? { g, at } : undefined;
+}
+const UNSETTLED = (files: string[]) =>
+  `The merge in its folder is not finished: ${files.join(', ')} still have both sides in them. Settle them first.`;
+// the percent, and the code it stands for
+async function checkpoint(name: string, percent: number, note: string): Promise<string> {
+  const b = await building(name);
+  let tell: string[] = [];
+  let saved = '';
+  if (!b) reshape((w) => W.setProgress(w, name, percent));
+  else
+    await inFolder(b.at.path, async () => {
+      const x = await G.save(b.g, b.at, saying(name, percent, note), false);
+      if (x.open) throw new G.No(UNSETTLED(x.open));
+      tell = noted(name, b.at, b.g, x);
+      reshape((w) =>
+        W.checkpoint(w, name, { percent, commit: x.commit, at: Date.now(), ...(note ? { note } : {}) })
+      );
+      saved = x.unsent ? ' It is saved here, and is sent with the next save.' : ' It is saved.';
+    });
+  const next = percent === 100 ? ` Next: workshop move ${name} staging "<what was built, in one line>"` : '';
+  return [`${name} is at ${percent}%.${saved}${next}`, ...tell].join('\n');
+}
+async function goBack(name: string, percent: number, me: string): Promise<string> {
+  const c = W.checkpointAt(shop(), name, percent);
+  if (!c) {
+    const all = [...new Set((shop().specs[name]?.checkpoints ?? []).map((x) => `${x.percent}%`))];
+    return `Refused. ${name} has no checkpoint at ${percent}%. ${all.length ? `It has: ${all.join(', ')}.` : 'It has none yet.'}`;
+  }
+  const b = await building(name);
+  if (!b) return `Refused. ${name} has no folder of its own to go back in.`;
+  return inFolder(b.at.path, async () => {
+    const x = await G.save(b.g, b.at, saying(name), false);
+    if (x.open) throw new G.No(UNSETTLED(x.open));
+    noted(name, b.at, b.g, x);
+    const commit = await G.back(b.g, b.at, c.commit, `chore: go back to ${G.wordsOf(name)} at ${percent}%`);
+    reshape((w) => W.wentBack(w, name, { ...c, commit, at: Date.now() }, me));
+    return `${name} is back at ${percent}%, in ${b.at.path}. What it was before is kept, as the commit ${x.commit.slice(0, 9)}. Read the files again before you change them.`;
+  });
+}
+// all saved, main in it, its pull request ready: the pull request's number, or why not
+async function toStaging(
+  g: G.Repo,
+  name: string,
+  at: G.Folder | undefined,
+  subject: string
+): Promise<number | undefined> {
+  if (!at) throw new G.No(`The folder ${name} is built in is gone.`);
+  return inFolder(at.path, async () => {
+    const { saved: x, pr } = await G.stage(g, at, name, subject, shop().specs[name]?.pr);
+    if (x.open) throw new G.No(UNSETTLED(x.open));
+    const tell = noted(name, at, g, x);
+    if (x.collision?.length)
+      throw new G.No(
+        tell[0] ??
+          `${g.main} and ${name} changed the same lines: ${x.collision.join(', ')}. In ${at.path} run: ${G.mergeLine(g)}. Settle them first.`
+      );
+    if (x.unsent) throw new G.No(`Its work could not be sent: ${x.unsent}. It is saved on this machine.`);
+    reshape((w) => W.checkpoint(w, name, { percent: 100, commit: x.commit, at: Date.now() }));
+    return pr;
+  });
+}
+// A session's turn ended: the spec it builds is saved. `catchUp`: main is merged in too, if it
+// moved, but not under another session that is at work in the folder.
+async function saveTurn(me: string, catchUp: boolean): Promise<void> {
+  try {
+    const name = [me, ...aboveOf(me)]
+      .flatMap((id) =>
+        W.specsIn(DIR).filter((s) => s.group.key === 'doing' && W.holderOf(shop(), s.name) === id)
+      )
+      .at(0)?.name;
+    const b = name && !moving.has(name) ? await building(name) : undefined;
+    if (name && b)
+      await inFolder(b.at.path, async () => {
+        const busy = list().some(
+          (x) => x.id !== me && x.live && x.state === 'busy' && x.branch === b.at.branch
+        );
+        const x = await G.save(b.g, b.at, saying(name), catchUp && !busy);
+        const tell = noted(name, b.at, b.g, x);
+        const holder = W.holderOf(shop(), name);
+        if (tell.length && holder) reshape((w) => tell.forEach((t) => W.note(w, holder, t)));
+      });
+    if (catchUp) await tidyUp(me);
+  } catch (e) {
+    // nothing is lost: the work is in its folder, and the next save takes it
+    console.error(`a save did not work: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+// The folders and branches of merged specs go, once no session is at work in them. `ended`: the
+// session whose turn just ended, which its transcript may not say yet.
+let tidying = Promise.resolve();
+const tidyUp = (ended = '') => (tidying = tidying.catch(() => undefined).then(() => tidyNow(ended)));
+async function tidyNow(ended: string): Promise<void> {
+  const due = Object.entries(shop().specs).filter(([, r]) => r.tidy && r.branch);
+  if (!due.length) return;
+  const g = await repo();
+  if (!g) return;
+  await branches();
+  for (const [name, r] of due) {
+    const branch = r.branch!;
+    const b = branchesNow.find((x) => x.name === branch && x.path && !x.def);
+    const shared = Object.entries(shop().specs).some(
+      ([n, x]) => n !== name && x.branch === branch && x.seen !== 'done'
+    );
+    const inIt = b
+      ? list().filter((x) => x.branch === branch || under(clis.get(x.id)?.cwd ?? '', b.path))
+      : [];
+    if (shared || inIt.some((x) => (x.state === 'busy' && x.id !== ended) || clis.get(x.id)?.draft)) continue;
+    // a CLI cannot go on in a folder that is gone: it is started again in the main one
+    const open = inIt.filter((x) => clis.has(x.id));
+    if (b && (await G.dirty(b.path))) continue; // files that were never saved: the person's to look at
+    if (ended && open.length) await new Promise((go) => setTimeout(go, 1500)); // its last words are being written
+    open.forEach((x) => closeCli(x.id));
+    for (let n = 0; n < 40 && open.some((x) => clis.has(x.id)); n++)
+      await new Promise((go) => setTimeout(go, 100));
+    const no = await G.tidy(g, { branch, ...(b ? { path: b.path } : {}) }, r.pr).catch(
+      (e: Error) => e.message
+    );
+    if (no) {
+      console.error(`the branch ${branch} was not removed: ${no}`);
+      continue;
+    }
+    if (b) bringHome(b.home);
+    reshape((w) => void (w.specs[name] && Reflect.deleteProperty(w.specs[name], 'tidy')));
+    branchesAt = 0;
+    broadcast({ type: 'state' });
+  }
+}
+// The transcripts of the sessions of a folder that is gone, put where the CLI looks for them when
+// it is started in the main folder.
+function bringHome(from: string) {
+  if (from === HOME || !fs.existsSync(from)) return;
+  fs.mkdirSync(HOME, { recursive: true });
+  for (const f of fs.readdirSync(from)) {
+    if (!isId(f.replace(/\.jsonl$/, '')) || fs.existsSync(path.join(HOME, f))) continue;
+    fs.renameSync(path.join(from, f), path.join(HOME, f));
+  }
 }
 function closeOverride(name: string, session: string): boolean {
   let had = false;
@@ -1382,7 +1643,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     const me = tokens.get(str(req.headers['x-lemux-token']));
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
     return void res.end(
-      me ? lockSays(me, b) : JSON.stringify(L.refused('Refused. lemux-app does not know this session.'))
+      me ? await hooked(me, b) : JSON.stringify(L.refused('Refused. lemux-app does not know this session.'))
     );
   }
   if (p.startsWith('/api/workshop/')) {
@@ -1432,8 +1693,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     if (p === '/api/workshop/move') {
       const to = W.groupOf(str(b.group));
       if (!to) return json(res, 400, { error: 'no such status' });
-      const no = await moveSpec(spec, to, W.PERSON);
-      return no ? refused(no) : json(res, 200, { ok: true });
+      const { no, says } = await moveSpec(spec, to, W.PERSON);
+      return no ? refused(no) : json(res, 200, { ok: true, says });
     }
     if (p === '/api/workshop/back') {
       // moved outside the app to where the table does not let it go: back where the app last saw it
@@ -1470,7 +1731,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
       // a spec waiting to be built starts with this: it becomes In progress, built by this session
       if (spec.group.key === 'done') return json(res, 409, { error: 'a Completed spec stays as it is' });
       if (spec.group.key === 'todo') {
-        const no = await moveSpec(spec, W.groupOf('doing')!, W.PERSON, { holder: who });
+        const { no } = await moveSpec(spec, W.groupOf('doing')!, W.PERSON, { holder: who });
         return no ? refused(no) : json(res, 200, { ok: true });
       }
       reshape((w) => W.handed(w, spec.name, who, W.PERSON), 'the person passed it on');
@@ -1519,12 +1780,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     await git(DIR, 'worktree', 'add', '--no-checkout', '-b', name, dir);
     await git(dir, 'sparse-checkout', 'set', '--no-cone', '/*', ...W.ONE_COPY.map((f) => `!/${f}/`));
     await git(dir, 'checkout', name);
-    // its folder is not one of the default branch's own changes
-    if (!(await git(DIR, 'check-ignore', dir).catch(() => ''))) {
-      const info = path.resolve(DIR, await git(DIR, 'rev-parse', '--git-common-dir'), 'info');
-      fs.mkdirSync(info, { recursive: true });
-      fs.appendFileSync(path.join(info, 'exclude'), '\n.claude/worktrees/\n');
-    }
+    await G.passOver(DIR, dir);
     branchesAt = 0;
     return json(res, 200, { ok: true, name });
   }
@@ -1978,6 +2234,7 @@ clipPrograms();
 writeGuide();
 writeLock();
 migrateProgress();
+void tidyUp().catch((e: Error) => console.error(e.message));
 for (const part of PARTS) part.start?.(app);
 if (fs.existsSync(FILES)) readyDrops(DIR); // made before git was told to pass over it
 listen(Number(process.env.PORT || 4400));

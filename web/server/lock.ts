@@ -172,6 +172,40 @@ const BUILDS =
   /(^|[\s;|&(])git\s+(?:-[Cc]\s+\S+\s+)*(commit|merge|rebase|cherry-pick|revert|reset|checkout|switch|restore|stash|apply|am|push|pull)(\s|$)/;
 const COMMITS = /(^|[\s;|&(])git\s+(?:-[Cc]\s+\S+\s+)*commit(\s|$)/;
 const QUOTED = /'[^']*'|"[^"]*"/g; // a commit's message is not a list of paths
+// Merging a spec into main is the person's, by whatever road: GitHub's own merge, a push onto
+// main from a branch, or a spec's branch merged in the main folder.
+const GH = /(^|[\s;|&(])gh\s+(?:-\S+\s+\S+\s+)*/.source;
+const PR_MERGE = new RegExp(`${GH}(pr\\s+(?:-\\S+\\s+\\S+\\s+)*merge(\\s|$)|api\\s[^;|&]*/merge\\b)`);
+const GRAPHQL = new RegExp(`${GH}api\\s+graphql\\b`);
+const ONLY_THE_PERSON =
+  'Refused. Only the person merges a spec: they move it to Completed, or merge its pull request on GitHub. Your part ends at Staging.';
+function merges(command: string, cwd: string, x: World): boolean {
+  const main = x.trees?.find((t) => real(t.path) === real(x.main))?.name;
+  const said = command.replace(QUOTED, ' ');
+  // an address may be in quotes; a commit's message that speaks of merging is not one
+  const bare = command.replace(QUOTED, (q) => (/\s/.test(q) ? ' ' : q.slice(1, -1)));
+  if (PR_MERGE.test(bare)) return true;
+  if (GRAPHQL.test(said) && /mergePullRequest|enablePullRequestAutoMerge/.test(command)) return true;
+  if (!main) return false;
+  const live = W.specsIn(x.main)
+    .filter((s) => s.group.key === 'doing' || s.group.key === 'staging')
+    .map((s) => x.shop.specs[s.name]?.branch ?? '')
+    .filter((b) => b && b !== main);
+  const words = (re: RegExp) => [...said.matchAll(re)].flatMap((m) => m[1].split(/\s+/).filter(Boolean));
+  const onto = words(/(?:^|[\s;|&(])git\s+(?:-[Cc]\s+\S+\s+)*push\s([^;|&]*)/g);
+  if (
+    onto.some((w) =>
+      new RegExp(`^\\+?[^:]+:(refs/heads/)?${main.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`).test(w)
+    )
+  )
+    return true;
+  const taken = words(/(?:^|[\s;|&(])git\s+(?:-[Cc]\s+\S+\s+)*(?:merge|pull|cherry-pick|rebase)\s([^;|&]*)/g);
+  if (!taken.some((w) => live.some((b) => w === b || w.endsWith(`/${b}`)))) return false;
+  const dirs = named(said, cwd)
+    .map((d) => d.file)
+    .filter((f) => exists(f) && fs.statSync(f).isDirectory());
+  return branchAt(dirs.at(-1) ?? real(cwd), x) === main;
+}
 function named(command: string, cwd: string): { file: string; into: boolean }[] {
   const words = command.split(/[\s;|&()'"`=]+/).filter(Boolean);
   const bases = [cwd];
@@ -202,6 +236,7 @@ function shell(command: string, x: World, cwd: string): Verdict {
   const store = real(x.store);
   const all = named(command.replace(/(>+)\s+/g, '$1'), cwd);
   const folderOf = (f: string) => W.GROUPS.find((g) => f === path.join(x.main, g.folder));
+  if (merges(command, cwd, x)) return { deny: ONLY_THE_PERSON };
   const statuses = new Set(
     all.flatMap(({ file: f }) => folderOf(f)?.key ?? W.place(x.main, f)?.group.key ?? [])
   );
