@@ -27,6 +27,7 @@ import { closed, merge, mergeNow, draftAfter, reopened } from './parts/merge.js'
 import { firstPrompt } from './parts/first-prompt.js';
 import { search } from './parts/search.js';
 import { widgetNames, widgetSaid, widgets, type Shelf } from './parts/widgets.js';
+import { canvasSaid, hasCanvas, regionNames, sessionCanvas } from './parts/session-canvas.js';
 
 const DIR = fs.realpathSync(process.env.LEMUX_APP_DIR || process.cwd());
 const HOME = path.join(PROJECTS, munge(DIR)); // where Claude Code keeps this folder's transcripts
@@ -329,6 +330,11 @@ function thingFor(into: string, t: Record<string, unknown>): A.Thing | undefined
     const w = widgetNames(DIR, into).find((x) => x.what === t.widget);
     return w && { kind: 'widget', what: w.what, name: w.title };
   }
+  if (t.region) {
+    const r = regionNames(DIR, into).find((x) => x.what === t.region);
+    return r && { kind: 'region', ...r };
+  }
+  if (t.canvas) return { kind: 'canvas', what: 'canvas', name: 'canvas' };
   if (isId(t.session))
     return fs.existsSync(snapOf(into, t.session))
       ? { kind: 'session', what: t.session, name: titleOf(t.session) }
@@ -344,6 +350,8 @@ function whereIs(me: string, { kind, what }: A.Alias): string {
   // a side quest has the names of its parent's widgets too, and its own come first
   if (kind === 'widget')
     return [me, ...aboveOf(me)].map((id) => widgetSaid(DIR, id, what)).find(Boolean) ?? '';
+  if (kind === 'region') return canvasSaid(DIR, me, aboveOf(me), what);
+  if (kind === 'canvas') return canvasSaid(DIR, me, []);
   const file = kind === 'session' ? snapOf(me, what) : what;
   return fs.existsSync(file) ? file : '';
 }
@@ -352,7 +360,14 @@ function aliasesSay(me: string, message: string): string {
   if (resting.has(me)) return ''; // a merge's own prompt: the names in it are another session's
   // cc writes a widget's whole title, which the person may have copied: that is its name as well
   const whole = widgetNames(DIR, me).map(({ alias, what }) => ({ alias, what, kind: 'widget' as const }));
-  const { known, broken } = A.aliasesIn(message, [...aliasesOf(me), ...whole]);
+  // a region's name as it is now is its name too, and the canvas is there to be named once it is drawn on
+  const regions = regionNames(DIR, me).map((r) => ({
+    alias: `[region: ${r.name}]`,
+    what: r.what,
+    kind: 'region' as const,
+  }));
+  const canvas = hasCanvas(DIR, me) ? [{ alias: A.CANVAS, what: 'canvas', kind: 'canvas' as const }] : [];
+  const { known, broken } = A.aliasesIn(message, [...aliasesOf(me), ...whole, ...regions, ...canvas]);
   if (broken.length) broadcast({ type: 'broken', session: me, names: broken });
   return A.explained(known, broken, (a) => whereIs(me, a));
 }
@@ -1871,14 +1886,26 @@ const MIME: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2', // the canvas's
 };
+// The canvas is a page of its own in a frame: it draws, and reaches nothing. What it shows and
+// what it saves goes through the page around it.
+const CANVAS = '/excalidraw/frame.html';
+const SEALED = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
+  'img-src data: blob:',
+  "frame-ancestors 'self'",
+].join('; ');
 const VENDOR: Record<string, string | undefined> = {
   '/vendor/marked.js': 'marked/lib/marked.esm.js',
   '/vendor/xterm.mjs': '@xterm/xterm/lib/xterm.mjs',
   '/vendor/xterm.css': '@xterm/xterm/css/xterm.css',
   '/vendor/addon-fit.mjs': '@xterm/addon-fit/lib/addon-fit.mjs',
 };
-function serveStatic(res: http.ServerResponse, pathname: string, key = false) {
+function serveStatic(res: http.ServerResponse, pathname: string, host: string, key = false) {
   const lib = VENDOR[pathname];
   const file = lib
     ? path.join(HERE, '..', 'node_modules', lib)
@@ -1889,8 +1916,9 @@ function serveStatic(res: http.ServerResponse, pathname: string, key = false) {
     res.writeHead(200, {
       'content-type': MIME[path.extname(file)] || 'application/octet-stream',
       'cache-control': 'no-cache', // a reload always gets the page as it is on disk
-      // a widget's frame holds what the page wrote in it, and can be sent nowhere else
-      'content-security-policy': "frame-src 'none'",
+      // a widget's frame holds what the page wrote in it, and can be sent nowhere else; the one
+      // page that is shown in a frame is the canvas
+      'content-security-policy': pathname === CANVAS ? SEALED : `frame-src http://${host}${CANVAS}`,
     });
     // opened by the app's own link: the page is handed the word that marks a request as the person's
     res.end(
@@ -1916,6 +1944,7 @@ const server = http.createServer((req, res) => {
     return serveStatic(
       res,
       pathname,
+      req.headers.host ?? '',
       onceKeys.delete(new URL(req.url || '/', 'http://localhost').searchParams.get('k') ?? '')
     );
   api(req, res, pathname).catch((e: unknown) =>
@@ -2182,6 +2211,7 @@ const app = {
   meta,
   fileOf,
   titleOf,
+  aboveOf,
   branchOf,
   cwdFor,
   branches: () => branchesNow,
@@ -2228,7 +2258,7 @@ export type Part = {
   stopped?: (id: string, app: App) => void; // its turn ended
   start?: (app: App) => void; // the app is starting
 };
-const PARTS: Part[] = [shared, widgets, merge, search];
+const PARTS: Part[] = [shared, widgets, sessionCanvas, merge, search];
 
 clipPrograms();
 writeGuide();

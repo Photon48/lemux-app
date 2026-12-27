@@ -1,0 +1,81 @@
+/* session canvas: the drawing in the middle, the terminal to its right */
+#canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+#canvas iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+/* still at work, and not to be seen */
+#canvas.away,
+#canvas-behind {
+  position: fixed;
+  left: -4000px;
+  top: 0;
+  width: 1000px;
+  height: 700px;
+  pointer-events: none;
+}
+#canvas iframe.away {
+  visibility: hidden;
+}
+#canvas-behind iframe {
+  width: 1000px;
+  height: 700px;
+  border: 0;
+}
+.work.drawn {
+  flex-direction: row;
+}
+.work.drawn #cli {
+  flex: 0 1 var(--terminal, 460px);
+  min-width: 340px;
+  max-width: calc(100% - 320px);
+}
+#canvas-edge {
+  flex: none;
+  width: 5px;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  cursor: col-resize;
+  touch-action: none;
+}
+#canvas-edge:hover,
+#canvas-edge:focus-visible,
+.sizing #canvas-edge {
+  outline: 0;
+  background: var(--accent);
+}
+.sizing #canvas iframe,
+.work.can #canvas iframe {
+  pointer-events: none;
+}
+#canvas-open[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* a region held over the terminal */
+#cli.takes {
+  box-shadow: inset 0 0 0 2px #5fc9c2;
+}
+@media (max-width: 800px) {
+  .work.drawn {
+    flex-direction: column;
+  }
+  .work.drawn #cli {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+  }
+  #canvas-edge {
+    display: none;
+  }
+}

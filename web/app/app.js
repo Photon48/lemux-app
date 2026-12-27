@@ -1806,7 +1806,8 @@ function insert(text) {
   closeSpec(); // what came in is under it
   cli?.type?.(text + ' ');
 }
-// each thing: { path }, { spec: its name }, { session: its id } or { artifact: its key }
+// each thing: { path }, { spec: its name }, { session: its id }, { artifact: its key }, { widget: its name },
+// { region: its id } or { canvas: true }
 async function bring(into, things) {
   if (!into) throw new Error('Open a session first');
   const { aliases } = await api('/api/workshop/alias', { id: into, things });
@@ -1889,7 +1890,7 @@ new EventSource('/api/events').onmessage = (m) => {
   const e = JSON.parse(m.data);
   if (e.type === 'state') void loadList();
   if (e.type === 'workshop') void loadShop();
-  if (e.type === 'widgets') window.lemux.emit('widgets', e.id);
+  if (['widgets', 'canvas', 'canvas-pictures'].includes(e.type)) window.lemux.emit(e.type, e.id);
   // a name in a message just sent that is none of the session's: edited by hand, most likely
   if (e.type === 'broken')
     toast(
@@ -1952,7 +1953,7 @@ window.lemux = {
   on: (what, fn) => (heard[what] ??= []).push(fn),
   emit: (what, ...a) => (heard[what] ?? []).forEach((fn) => fn(...a)),
 };
-for (const part of ['shared', 'widgets', 'merge', 'search', 'nudges']) {
+for (const part of ['shared', 'widgets', 'session-canvas', 'merge', 'search', 'nudges']) {
   document.head.append(h('link', { rel: 'stylesheet', href: `/parts/${part}.css` }));
   await import(`/parts/${part}.js`);
 }

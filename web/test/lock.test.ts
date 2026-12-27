@@ -455,6 +455,17 @@ test('a session writes its own widgets with no spec, and no other session’s', 
   allowed(read('B', of('A', 'flight.html')));
 });
 
+// ---------- the canvas ----------
+test('a session writes no canvas, its own included, and may read one', () => {
+  const of = (id: string, name: string) => path.join(main, '.lemux', 'canvas', id, name);
+  for (const id of ['A', 'B']) {
+    refused(write('B', of(id, 'scene.json')), /the person's to draw on/);
+    refused(run('B', `echo '{}' > ${of(id, 'scene.json')}`), /the person's to draw on/);
+    refused(run('B', `rm ${of(id, 'regions/r.png')}`), /the person's to draw on/);
+  }
+  allowed(read('B', of('B', 'regions/r.png')));
+});
+
 // ---------- only the person merges ----------
 test('a session is refused every way of merging a spec into main', (t) => {
   fs.writeFileSync(spec('in_progress_specs/build.md'), '# Build');
