@@ -1,0 +1,50 @@
+{
+  "name": "lemux-excalidraw",
+  "version": "0.1.0",
+  "private": true,
+  "description": "lemux's fork of Excalidraw, built into web/app/excalidraw",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc && node build.mjs --check"
+  },
+  "dependencies": {
+    "@braintree/sanitize-url": "6.0.2",
+    "browser-fs-access": "0.38.0",
+    "canvas-roundrect-polyfill": "0.0.1",
+    "clsx": "1.1.1",
+    "crc-32": "0.3.0",
+    "es6-promise-pool": "2.5.0",
+    "fuzzy": "0.1.3",
+    "image-blob-reduce": "3.0.1",
+    "jotai": "2.11.0",
+    "jotai-scope": "0.7.2",
+    "lodash.debounce": "4.0.8",
+    "lodash.throttle": "4.1.1",
+    "nanoid": "3.3.8",
+    "pako": "2.0.3",
+    "perfect-freehand": "1.2.0",
+    "pica": "7.1.1",
+    "png-chunk-text": "1.0.0",
+    "png-chunks-extract": "1.0.0",
+    "radix-ui": "1.4.3",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "tinycolor2": "1.6.0",
+    "tunnel-rat": "0.1.2"
+  },
+  "devDependencies": {
+    "@types/lodash.debounce": "4.0.8",
+    "@types/lodash.throttle": "4.1.7",
+    "@types/pako": "2.0.3",
+    "@types/pica": "5.1.3",
+    "@types/react": "19.0.10",
+    "@types/react-dom": "19.0.4",
+    "@types/tinycolor2": "1.4.6",
+    "csstype": "3.1.3",
+    "esbuild": "0.28.2",
+    "sass": "1.51.0",
+    "typescript": "5.9.3"
+  }
+}

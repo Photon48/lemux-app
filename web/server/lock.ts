@@ -74,13 +74,16 @@ function branchAt(f: string, x: World): string | undefined {
     .filter((t) => under(f, t.path))
     .sort((a, b) => b.path.length - a.path.length)[0]?.name;
 }
-// A session writes its own widgets, and no other session's.
+// A session writes its own widgets, no other session's, and no canvas.
 function notMine(f: string, x: World): string {
+  if (under(f, path.join(real(x.main), '.lemux', 'canvas'))) return DRAWN;
   const all = path.join(real(x.main), '.lemux', 'widgets');
   return under(f, all) && !under(f, path.join(all, x.me))
     ? 'Refused. Those are the widgets of another session. To make or change one of yours, run: workshop widget "<title>"'
     : '';
 }
+// The canvas is the person's: a session reads it, its own included, and writes none.
+const DRAWN = "Refused. The canvas is the person's to draw on. You read it, with: workshop canvas";
 // code follows the spec: may this session change a file on that branch?
 function build(f: string, x: World): string {
   const branch = branchAt(f, x);

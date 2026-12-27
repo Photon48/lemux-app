@@ -26,7 +26,6 @@ import { LiberationFontFaces } from "./Liberation";
 import { LilitaFontFaces } from "./Lilita";
 import { NunitoFontFaces } from "./Nunito";
 import { VirgilFontFaces } from "./Virgil";
-import { XiaolaiFontFaces } from "./Xiaolai";
 
 import type { ExcalidrawFontFaceDescriptor } from "./Fonts";
 
@@ -267,7 +266,7 @@ export class FontRegistry {
     init("Virgil", ...VirgilFontFaces);
 
     // fallback font faces
-    init(CJK_HAND_DRAWN_FALLBACK_FONT, ...XiaolaiFontFaces);
+    init(CJK_HAND_DRAWN_FALLBACK_FONT); // its 13 MB of files are not in lemux: the system's font is used
     init(WINDOWS_EMOJI_FALLBACK_FONT, ...EmojiFontFaces);
 
     this.initializedBuiltIns = true;

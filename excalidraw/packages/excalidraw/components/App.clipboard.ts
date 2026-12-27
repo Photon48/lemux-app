@@ -41,10 +41,6 @@ import { tryParseSpreadsheet } from "../charts";
 import { parseClipboard, parseDataTransferEvent } from "../clipboard";
 import { ImageURLToFile, SVGStringToFile } from "../data/blob";
 import { t } from "../i18n";
-import {
-  isMaybeMermaidDefinition,
-  MERMAID_TO_EXCALIDRAW_CONFIG,
-} from "../mermaid";
 import { withBatchedUpdates } from "../reactUtils";
 import { scrollBoundsIntoView } from "../viewport";
 
@@ -211,39 +207,6 @@ export class AppClipboard {
     // ------------------- Only textual stuff remaining -------------------
     if (!data.text) {
       return;
-    }
-
-    // ------------------- Successful Mermaid -------------------
-    if (!isPlainPaste && isMaybeMermaidDefinition(data.text)) {
-      try {
-        // if this fails to load (e.g. offline), fall through and paste as text
-        const api = await import("@excalidraw/mermaid-to-excalidraw");
-        const { elements: skeletonElements, files = {} } =
-          await api.parseMermaidToExcalidraw(
-            data.text,
-            MERMAID_TO_EXCALIDRAW_CONFIG,
-          );
-
-        const elements = convertToExcalidrawElements(skeletonElements, {
-          regenerateIds: true,
-          renderEnvironment: this.app.renderEnvironment,
-        });
-
-        this.app.addElementsFromPasteOrLibrary({
-          elements,
-          files,
-          position:
-            this.app.editorInterface.formFactor === "desktop"
-              ? "cursor"
-              : "center",
-        });
-
-        return;
-      } catch (err: any) {
-        console.warn(
-          `parsing pasted text as mermaid definition failed: ${err.message}`,
-        );
-      }
     }
 
     // ------------------- Pure embeddable URLs -------------------

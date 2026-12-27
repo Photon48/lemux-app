@@ -21,6 +21,8 @@ const KINDS = {
   folder: file,
   artifact: (name: string) => name,
   widget: (name: string) => name,
+  region: (name: string) => name,
+  canvas: undefined, // a session has one, so it is [canvas] and nothing more
 };
 export type Kind = keyof typeof KINDS;
 // what: which thing it is, in a way that lasts: a path, a spec's name, a session's or an artifact's id
@@ -28,6 +30,7 @@ export type Alias = { alias: string; kind: Kind; what: string };
 export type Thing = { kind: Kind; what: string; name: string };
 
 // ---------- naming ----------
+export const CANVAS = '[canvas]';
 const LONGEST = 30;
 export function short(name: string): string {
   const plain = name
@@ -50,6 +53,10 @@ export function aliasFor(all: Alias[], thing: Thing, same = (a: string, b: strin
     had.what = thing.what;
     return had.alias;
   }
+  if (thing.kind === 'canvas') {
+    all.push({ alias: CANVAS, kind: 'canvas', what: thing.what });
+    return CANVAS;
+  }
   const naming = KINDS[thing.kind];
   const name = naming && short(naming(thing.name));
   const nth = (n: number) =>
@@ -64,7 +71,7 @@ export function aliasFor(all: Alias[], thing: Thing, same = (a: string, b: strin
 // Anything shaped like an alias, one that lost its closing bracket included. Other text in
 // brackets is not: [Image #1] is the CLI's own, [image](…) and [file](…) are links.
 const named = Object.entries(KINDS).flatMap(([kind, naming]) => (naming ? [kind] : []));
-const counted = Object.keys(KINDS).filter((kind) => !named.includes(kind));
+const counted = Object.keys(KINDS).filter((kind) => !named.includes(kind) && kind !== 'canvas');
 const SHAPED = new RegExp(
   `\\[(?:(?:${named.join('|')})\\s*:|(?:${counted.join('|')})(?:\\s*\\d|\\s+(?=\\])))[^\\[\\]\\n]*\\]?`,
   'g'
@@ -73,6 +80,9 @@ const SAID = 60; // one with no closing bracket runs to the end of its line
 export function aliasesIn(message: string, all: Alias[]): { known: Alias[]; broken: string[] } {
   const known = new Set<Alias>();
   const broken = new Set<string>();
+  // a plain word in brackets: it is a name only where there is a canvas
+  const canvas = all.find((x) => x.alias === CANVAS);
+  if (canvas && message.includes(CANVAS)) known.add(canvas);
   for (const [said] of message.normalize('NFC').matchAll(SHAPED)) {
     const a = all.find((x) => x.alias === said);
     if (a) known.add(a);
