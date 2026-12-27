@@ -5,7 +5,6 @@ import {
 } from "@excalidraw/common";
 
 import {
-  actionAddToLibrary,
   actionAlignBottom,
   actionAlignHorizontallyCentered,
   actionAlignLeft,
@@ -299,8 +298,6 @@ export class AppContextMenu {
       actionBindText,
       actionWrapTextInContainer,
       actionUngroup,
-      CONTEXT_MENU_SEPARATOR,
-      actionAddToLibrary,
       CONTEXT_MENU_SEPARATOR,
       {
         name: "arrange",

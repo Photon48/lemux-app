@@ -207,16 +207,19 @@ export const Picker = React.forwardRef(
             />
           </div>
 
-          <div>
-            <PickerHeading>{t("colorPicker.shades")}</PickerHeading>
-            <ShadeList
-              theme={theme}
-              color={color}
-              onChange={onChange}
-              palette={palette}
-              showHotKey={showHotKey}
-            />
-          </div>
+          {/* lemux: its palette is single colours */}
+          {Object.values(palette ?? {}).some(Array.isArray) && (
+            <div>
+              <PickerHeading>{t("colorPicker.shades")}</PickerHeading>
+              <ShadeList
+                theme={theme}
+                color={color}
+                onChange={onChange}
+                palette={palette}
+                showHotKey={showHotKey}
+              />
+            </div>
+          )}
           {children}
           {/* dnd context is only provided when top picks are customizable */}
           {dnd && (

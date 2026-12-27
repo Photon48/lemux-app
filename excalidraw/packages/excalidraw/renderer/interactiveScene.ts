@@ -20,6 +20,7 @@ import {
   shouldRotateWithDiscreteAngle,
   THEME,
   applyDarkModeFilter,
+  setColorAlpha,
 } from "@excalidraw/common";
 
 import {
@@ -197,6 +198,10 @@ const renderLinearElementPointHighlight = (
   highlightPoint(point, context, appState);
 };
 
+/** lemux: the marks on a line are in its accent */
+const accentOf = (theme: InteractiveCanvasAppState["theme"], alpha: number) =>
+  setColorAlpha(getThemedColor(__LEMUX_COLORS__.light.accent, theme), alpha);
+
 /** draws the point marker in scene coordinates */
 const highlightPoint = <Point extends LocalPoint | GlobalPoint>(
   point: Point,
@@ -206,10 +211,7 @@ const highlightPoint = <Point extends LocalPoint | GlobalPoint>(
   context.save();
   context.translate(appState.scrollX, appState.scrollY);
 
-  context.fillStyle = getThemedColor(
-    "rgba(105, 101, 219, 0.4)",
-    appState.theme,
-  );
+  context.fillStyle = accentOf(appState.theme, 0.4);
 
   fillCircle(
     context,
@@ -231,22 +233,16 @@ const renderSingleLinearPoint = <Point extends GlobalPoint | LocalPoint>(
   isPhantomPoint: boolean,
   isOverlappingPoint: boolean,
 ) => {
-  context.strokeStyle = getThemedColor("#5e5ad8", appState.theme);
+  context.strokeStyle = accentOf(appState.theme, 1);
   context.setLineDash([]);
   context.fillStyle = getThemedColor(
     "rgba(255, 255, 255, 0.9)",
     appState.theme,
   );
   if (isSelected) {
-    context.fillStyle = getThemedColor(
-      "rgba(134, 131, 226, 0.9)",
-      appState.theme,
-    );
+    context.fillStyle = accentOf(appState.theme, 0.9);
   } else if (isPhantomPoint) {
-    context.fillStyle = getThemedColor(
-      "rgba(177, 151, 252, 0.7)",
-      appState.theme,
-    );
+    context.fillStyle = accentOf(appState.theme, 0.7);
   }
 
   fillCircle(
@@ -1216,10 +1212,7 @@ const renderFocusPointConnectionLine = (
   context.save();
   context.translate(appState.scrollX, appState.scrollY);
 
-  context.strokeStyle = getThemedColor(
-    "rgba(134, 131, 226, 0.6)",
-    appState.theme,
-  );
+  context.strokeStyle = accentOf(appState.theme, 0.6);
   context.lineWidth = 1 / appState.zoom.value;
   context.setLineDash([4 / appState.zoom.value, 4 / appState.zoom.value]);
 
@@ -1240,16 +1233,12 @@ const renderFocusPointCicle = (
 ) => {
   context.save();
   context.translate(appState.scrollX, appState.scrollY);
-  context.strokeStyle = getThemedColor(
-    "rgba(134, 131, 226, 0.6)",
-    appState.theme,
-  );
+  context.strokeStyle = accentOf(appState.theme, 0.6);
   context.lineWidth = 1 / appState.zoom.value;
   context.setLineDash([]);
-  context.fillStyle = getThemedColor(
-    isHovered ? "rgba(134, 131, 226, 0.9)" : "rgba(255, 255, 255, 0.9)",
-    appState.theme,
-  );
+  context.fillStyle = isHovered
+    ? accentOf(appState.theme, 0.9)
+    : getThemedColor("rgba(255, 255, 255, 0.9)", appState.theme);
 
   fillCircle(
     context,

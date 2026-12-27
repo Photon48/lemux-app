@@ -1,6 +1,7 @@
 // The canvas in its frame. It reaches nothing by itself: the page around it hands it the drawing,
 // is told what changed, and asks it for pictures. All of that goes in messages:
-//   from the page  { load }, { merge }, { saved }, { changed }, { draw }, { flush }
+//   from the page  { load }, { merge }, { saved }, { changed }, { draw }, { flush },
+//                  { lost }: pictures the drawing shows and the app has no file of
 //   to the page    { ready }, { scene }, { picture }, { drag }, { bring }
 import "./assets";
 
@@ -35,6 +36,7 @@ type FromPage = {
   changed?: string[];
   draw?: Job[];
   flush?: true;
+  lost?: string[];
 };
 const send = (m: object) => window.parent.postMessage({ canvas: m }, window.location.origin);
 
@@ -101,8 +103,13 @@ const Canvas = ({ scene }: { scene: Scene }) => {
       timer = undefined;
       const all = api.getSceneElementsIncludingDeleted();
       const now = hashElementsVersion(all as any);
-      // a picture that is still being read in is told of once it is there
-      const files = Object.values(api.getFiles()).filter((f) => !kept.has(f.id));
+      // The app keeps the pictures that are on the canvas and drops the others, so one that comes
+      // back by an undo is sent again. One still being read in is told of once it is there.
+      const shown = new Set(
+        all.flatMap((e) => (e.type === "image" && !e.isDeleted && e.fileId ? [e.fileId as string] : [])),
+      );
+      kept.forEach((id) => shown.has(id) || kept.delete(id));
+      const files = Object.values(api.getFiles()).filter((f) => shown.has(f.id) && !kept.has(f.id));
       if (!ready || (now === told && !files.length)) {
         return;
       }
@@ -128,6 +135,10 @@ const Canvas = ({ scene }: { scene: Scene }) => {
       }
       if (m.flush) {
         tell();
+      }
+      if (m.lost?.some((id) => api.getFiles()[id])) {
+        m.lost.forEach((id) => kept.delete(id));
+        timer ??= window.setTimeout(tell, LATER);
       }
       if (m.merge) {
         // drawn on somewhere else as well: what is newest of each thing stands

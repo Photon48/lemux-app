@@ -221,6 +221,11 @@ test('a drawing is kept with its pictures as files, and one no longer shown goes
   assert.ok(fs.existsSync(file));
   keep(of('a'), drawing(), []);
   assert.equal(fs.existsSync(file), false);
+  // back by an undo: its file is asked for
+  keep(of('a'), [...drawing(), pic], []);
+  assert.deepEqual(stateOf(of('a')).lost, ['pic1']);
+  keep(of('a'), [...drawing(), pic], [dropped('pic1')]);
+  assert.deepEqual(stateOf(of('a')).lost, []);
 });
 test('a picture’s id and kind cannot name a file elsewhere', (t) => {
   const { main, of } = root(t);

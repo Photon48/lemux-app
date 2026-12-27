@@ -357,6 +357,8 @@ export const actionSaveToActiveFile = register({
 
 export const actionSaveFileToDisk = register({
   name: "saveFileToDisk",
+  predicate: (elements, appState, props, app) =>
+    !!app.props.UIOptions.canvasActions.export,
   label: "exportDialog.disk_title",
   icon: ExportIcon,
   viewMode: true,

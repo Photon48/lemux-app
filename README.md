@@ -67,6 +67,13 @@ specs and artifacts work the same way.
   <img src="assets/refer.webp" alt="A session dragged from the list into another one, which reads it and applies the same fix." width="100%">
 </p>
 
+### Draw it, and point at part of it
+
+**Canvas** opens a drawing board beside the terminal, one for each session.
+Draw a loop around part of it with **Region** and drag its name into the
+terminal: Claude gets a picture and a list of what is inside. It looks each
+time, so what you draw there later is seen too. Claude never draws on it.
+
 ### Give a bigger change its own branch
 
 Each git branch gets its own folder (a git worktree) and its own list of
@@ -122,8 +129,11 @@ things it remembers itself, such as what you archived, are in
 ## Credits
 
 Grown out of [lemux](https://github.com/Photon48/lemux), which does this from
-tmux.
+tmux. The canvas is a fork of
+[Excalidraw](https://github.com/excalidraw/excalidraw), in
+[excalidraw/](excalidraw/README.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Excalidraw is MIT too, with a licence of its own:
+[excalidraw/LICENSE](excalidraw/LICENSE).

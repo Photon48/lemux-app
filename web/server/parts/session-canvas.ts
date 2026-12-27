@@ -127,6 +127,10 @@ export function stateOf(dir: string, scene = sceneIn(dir)) {
   const all = now(dir, scene);
   return {
     rev: scene.rev,
+    // pictures the drawing shows and there is no file of: the page has them, and sends them again
+    lost: scene.elements.flatMap((e) =>
+      e.type === 'image' && e.fileId && !Object.hasOwn(scene.files, e.fileId) ? [e.fileId] : []
+    ),
     draw: all
       .filter((x) => x.ids.length && made[x.key] !== x.look)
       .map((x) => ({ key: x.key, digest: x.look, ids: x.ids })),

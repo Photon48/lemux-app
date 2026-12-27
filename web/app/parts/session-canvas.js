@@ -25,7 +25,7 @@ function canvasOf(id, box) {
   const tell = (m) => frame.contentWindow?.postMessage({ canvas: m }, location.origin);
   const state = (s) => {
     c.rev = s.rev;
-    tell({ changed: s.changed });
+    tell({ changed: s.changed, lost: s.lost });
     if (s.draw.length) tell({ draw: s.draw });
   };
   // one save at a time, and the latest drawing next
