@@ -33,7 +33,6 @@ import polyfill from "./polyfill";
 
 import "./css/app.scss";
 import "./css/styles.scss";
-import "./fonts/fonts.css";
 
 import { DEFAULT_IMAGE_OPTIONS, DEFAULT_UI_OPTIONS } from "./appState";
 

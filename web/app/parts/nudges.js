@@ -100,6 +100,12 @@ const NUDGES = [
     says: () => 'Drag a widget onto the terminal to ask cc about it. Click it first to use its controls.',
   },
   {
+    kind: 'region',
+    about: (s) => !L.canvas?.mentioned() && L.canvas?.shown() === s.id && L.canvas.drawn() && s.id,
+    says: () =>
+      'Draw a loop around part of the canvas with Region, then drag its name onto the terminal to ask cc about it.',
+  },
+  {
     kind: 'ask',
     about: () => st.sessions.filter((x) => !x.archived).length >= 6 && 'ask',
     says: () => 'Lost track of where something is? Ask lemux, top left, points at the session, spec or file.',
@@ -134,5 +140,5 @@ function render() {
     h('button', { className: 'x', textContent: 'Got it', onclick: () => close(tip.kind, about) })
   );
 }
-for (const what of ['head', 'shop', 'list', 'widgets-drawn']) L.on(what, render);
+for (const what of ['head', 'shop', 'list', 'widgets-drawn', 'canvas-drawn']) L.on(what, render);
 render();

@@ -423,7 +423,6 @@ export interface AppState extends ElementsState {
     | null
     | { name: "imageExport"; confirmClipboardSize?: boolean }
     | { name: "help" | "jsonExport" }
-    | { name: "ttd"; tab: "text-to-diagram" | "mermaid" }
     | { name: "commandPalette" }
     | { name: "settings" }
     | { name: "elementLinkSelector"; sourceElementId: ExcalidrawElement["id"] }

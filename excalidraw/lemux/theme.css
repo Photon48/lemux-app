@@ -1,0 +1,67 @@
+/* The editor in lemux's colours and type. The variables on the right are web/app/style.css's (the
+   build puts them in), and follow light and dark by themselves, so one block does for both. */
+.excalidraw.excalidraw {
+  --ui-font: var(--body);
+  --color-primary: var(--accent);
+  --color-primary-darker: var(--accent);
+  --color-primary-darkest: var(--accent);
+  --color-primary-hover: var(--accent);
+  --color-primary-light: var(--accent-soft);
+  --color-primary-light-darker: var(--accent-soft);
+  --color-brand-hover: var(--accent);
+  --color-brand-active: var(--accent);
+  --color-on-primary-container: var(--accent);
+  --color-surface-primary-container: var(--accent-soft);
+  --color-selection: var(--accent);
+  --select-highlight-color: var(--accent);
+  --focus-highlight-color: var(--accent);
+  --color-slider-track: var(--line);
+  --color-slider-thumb: var(--accent);
+
+  --default-bg-color: var(--bg);
+  --island-bg-color: var(--panel);
+  --island-bg-color-alt: var(--panel);
+  --sidebar-bg-color: var(--panel);
+  --popup-bg-color: var(--panel);
+  --popup-secondary-bg-color: var(--bg);
+  --popup-text-color: var(--ink);
+  --popup-text-inverted-color: var(--panel);
+  --mobile-action-button-bg: var(--panel);
+  --input-bg-color: var(--bg);
+  --input-border-color: var(--line);
+  --input-hover-bg-color: var(--bg);
+  --input-label-color: var(--ink-2);
+
+  --color-surface-lowest: var(--panel);
+  --color-surface-low: var(--panel);
+  --color-surface-mid: var(--panel);
+  --color-surface-high: var(--bg);
+  --color-on-surface: var(--ink);
+  --text-primary-color: var(--ink);
+  --icon-fill-color: var(--ink);
+  --color-border-outline: var(--ink-2);
+  --color-border-outline-variant: var(--line);
+  --default-border-color: var(--line);
+  --sidebar-border-color: var(--line);
+  --dialog-border-color: var(--line);
+  --button-hover-bg: var(--bg);
+  --button-active-bg: var(--accent-soft);
+  --button-active-border: var(--accent);
+  --button-gray-1: var(--bg);
+  --button-gray-2: var(--line);
+  --button-gray-3: var(--ink-2);
+  --keybinding-color: var(--ink-2);
+  --link-color: var(--accent);
+  --link-color-hover: var(--accent);
+  --color-danger: var(--bad);
+  --overlay-bg-color: color-mix(in srgb, var(--bg) 70%, transparent);
+
+  /* the app has lines around its panels, and no shadows under them */
+  --shadow-island: 0 0 0 1px var(--line);
+  --shadow-island-stronger: 0 0 0 1px var(--line);
+  --sidebar-shadow: 0 0 0 1px var(--line);
+  --modal-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+
+  /* pictures on the canvas and in it are shown as they are */
+  --theme-filter: none;
+}

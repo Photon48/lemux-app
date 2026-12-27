@@ -43,6 +43,7 @@ import {
   TextToolButton,
   TOOLS,
 } from "./Tools";
+import { RegionToolButton } from "./RegionToolButton";
 import { isToolButtonDisabled } from "./toolButtons";
 
 import type { FoldableToolType } from "../hooks/useToolbarFolding";
@@ -173,15 +174,6 @@ const ExtraToolsDropdown = ({
           {t("toolBar.frame")}
         </DropdownMenu.Item>
         <DropdownMenu.Item
-          onSelect={() => app.setActiveTool({ type: "embeddable" })}
-          icon={EmbedIcon}
-          data-testid="toolbar-embeddable"
-          selected={embeddableToolSelected}
-          disabled={isToolButtonDisabled(app, "embeddable")}
-        >
-          {t("toolBar.embeddable")}
-        </DropdownMenu.Item>
-        <DropdownMenu.Item
           onSelect={() => app.setActiveTool({ type: "autoshape" })}
           icon={drawShapeToolIcon}
           shortcut={getToolShortcut("autoshape")}
@@ -190,16 +182,6 @@ const ExtraToolsDropdown = ({
           disabled={isToolButtonDisabled(app, "autoshape")}
         >
           {t("toolBar.autoshape")}
-        </DropdownMenu.Item>
-        <DropdownMenu.Item
-          onSelect={() => app.setActiveTool({ type: "laser" })}
-          icon={laserPointerToolIcon}
-          data-testid="toolbar-laser"
-          selected={laserToolSelected}
-          shortcut={KEYS.K.toLocaleUpperCase()}
-          disabled={isToolButtonDisabled(app, "laser")}
-        >
-          {t("toolBar.laser")}
         </DropdownMenu.Item>
         <DropdownMenu.Item
           onSelect={() => app.setActiveTool({ type: "bucketfill" })}
@@ -336,6 +318,9 @@ export const Toolbar = ({
           UIOptions={UIOptions}
           foldedTools={foldedTools}
         />
+
+        <div className="App-toolbar__divider" />
+        <RegionToolButton {...toolProps} />
       </Stack.Row>
     </Island>
   );

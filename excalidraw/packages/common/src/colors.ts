@@ -1,180 +1,52 @@
 import tinycolor from "tinycolor2";
 
-import { clamp } from "@excalidraw/math";
-import { degreesToRadians } from "@excalidraw/math";
-
-import type { Degrees } from "@excalidraw/math";
-
 // ---------------------------------------------------------------------------
-// Dark mode color transformation
+// Dark mode (lemux: every colour has its dark value given, none is worked out)
 // ---------------------------------------------------------------------------
 
-// Browser-only cache to avoid memory leaks on server
-const DARK_MODE_COLORS_CACHE: Map<string, string> | null =
-  typeof window !== "undefined" ? new Map() : null;
+// lemux's own colours, put in by the build from web/app/style.css
+const { light, dark } = __LEMUX_COLORS__;
 
-const DARK_MODE_FILTER_INVERT_PERCENT = 93;
-const DARK_MODE_FILTER_HUE_ROTATE_DEGREES = 180 as Degrees;
-
-function cssHueRotate(
-  red: number,
-  green: number,
-  blue: number,
-  degrees: Degrees,
-): { r: number; g: number; b: number } {
-  // normalize
-  const r = red / 255;
-  const g = green / 255;
-  const b = blue / 255;
-
-  // Convert degrees to radians
-  const a = degreesToRadians(degrees);
-
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-
-  // rotation matrix
-  const matrix = [
-    0.213 + c * 0.787 - s * 0.213,
-    0.715 - c * 0.715 - s * 0.715,
-    0.072 - c * 0.072 + s * 0.928,
-    0.213 - c * 0.213 + s * 0.143,
-    0.715 + c * 0.285 + s * 0.14,
-    0.072 - c * 0.072 - s * 0.283,
-    0.213 - c * 0.213 - s * 0.787,
-    0.715 - c * 0.715 + s * 0.715,
-    0.072 + c * 0.928 + s * 0.072,
-  ];
-
-  // transform
-  const newR = r * matrix[0] + g * matrix[1] + b * matrix[2];
-  const newG = r * matrix[3] + g * matrix[4] + b * matrix[5];
-  const newB = r * matrix[6] + g * matrix[7] + b * matrix[8];
-
-  // clamp the values to [0, 1] range and convert back to [0, 255]
-  return {
-    r: Math.round(Math.max(0, Math.min(1, newR)) * 255),
-    g: Math.round(Math.max(0, Math.min(1, newG)) * 255),
-    b: Math.round(Math.max(0, Math.min(1, newB)) * 255),
-  };
-}
-
-const cssInvert = (
-  r: number,
-  g: number,
-  b: number,
-  percent: number,
-): { r: number; g: number; b: number } => {
-  const p = clamp(percent, 0, 100) / 100;
-
-  // Function to invert a single color component
-  const invertComponent = (color: number): number => {
-    // Apply the invert formula
-    const inverted = color * (1 - p) + (255 - color) * p;
-    // Round to the nearest integer and clamp to [0, 255]
-    return Math.round(clamp(inverted, 0, 255));
-  };
-
-  // Calculate the inverted RGB components
-  const invertedR = invertComponent(r);
-  const invertedG = invertComponent(g);
-  const invertedB = invertComponent(b);
-
-  return { r: invertedR, g: invertedG, b: invertedB };
+// What a drawing keeps is the light value. A colour that is not here is drawn as it is in both
+// themes, so what the person picked is what they see.
+const DARK: Readonly<Record<string, string>> = {
+  [light.bg]: dark.bg,
+  [light.ink]: dark.ink,
+  [light["ink-2"]]: dark["ink-2"],
+  [light.accent]: dark.accent,
+  [light["accent-soft"]]: dark["accent-soft"],
+  [light.mark]: dark.mark,
+  [light.add]: dark.add,
+  [light.del]: dark.del,
+  [light.warn]: dark["mark-ink"],
+  [light.bad]: "#ec6a5e",
+  // of lemux's palette, the two too dark to be seen on the dark canvas
+  "#447604": "#8fbf4a", // Forest Moss
+  "#47624f": "#8fae99", // Granite
+  // black, from a drawing made elsewhere, and the colours the editor draws its own marks in
+  "#1e1e1e": dark.ink,
+  "#000000": dark.ink,
+  "#000": dark.ink,
+  "#1b1b1f": dark.ink,
+  "#dddddd": "#26303a",
+  "#e5e5e5": "#1d252d",
 };
+const LIGHT = Object.fromEntries(
+  Object.entries(DARK)
+    .reverse()
+    .map(([a, b]) => [b, a]),
+);
 
-export const applyDarkModeFilter = (color: string, enable = true): string => {
-  if (!enable) {
-    return color;
-  }
+export const applyDarkModeFilter = (color: string, enable = true): string =>
+  (enable && DARK[color?.toLowerCase()]) || color;
 
-  const cached = DARK_MODE_COLORS_CACHE?.get(color);
-  if (cached) {
-    return cached;
-  }
-
-  const tc = tinycolor(color);
-  const alpha = tc.getAlpha();
-
-  // order of operations matters
-  // (corresponds to "filter: invert(invertPercent) hue-rotate(hueDegrees)" in css)
-  const rgb = tc.toRgb();
-  const inverted = cssInvert(
-    rgb.r,
-    rgb.g,
-    rgb.b,
-    DARK_MODE_FILTER_INVERT_PERCENT,
-  );
-  const rotated = cssHueRotate(
-    inverted.r,
-    inverted.g,
-    inverted.b,
-    DARK_MODE_FILTER_HUE_ROTATE_DEGREES,
-  );
-
-  const result = rgbToHex(rotated.r, rotated.g, rotated.b, alpha);
-
-  if (DARK_MODE_COLORS_CACHE) {
-    DARK_MODE_COLORS_CACHE.set(color, result);
-  }
-
-  return result;
-};
-
-const _reverseDarkModeInvert = (
-  r: number,
-  g: number,
-  b: number,
-): { r: number; g: number; b: number } => {
-  const p = DARK_MODE_FILTER_INVERT_PERCENT / 100;
-  const denominator = 1 - 2 * p;
-  const restore = (color: number) =>
-    Math.round(clamp((color - 255 * p) / denominator, 0, 255));
-
-  return {
-    r: restore(r),
-    g: restore(g),
-    b: restore(b),
-  };
-};
-
-export const removeDarkModeFilter = (color: string): string => {
-  const tc = tinycolor(color);
-  const alpha = tc.getAlpha();
-  const rgb = tc.toRgb();
-
-  // 180deg hue rotation is its own inverse, so undo it before the inversion.
-  const rotatedBack = cssHueRotate(
-    rgb.r,
-    rgb.g,
-    rgb.b,
-    DARK_MODE_FILTER_HUE_ROTATE_DEGREES,
-  );
-  const restored = _reverseDarkModeInvert(
-    rotatedBack.r,
-    rotatedBack.g,
-    rotatedBack.b,
-  );
-
-  return rgbToHex(restored.r, restored.g, restored.b, alpha);
-};
+/** the colour a drawing keeps, of one picked off the dark canvas */
+export const removeDarkModeFilter = (color: string): string =>
+  LIGHT[color?.toLowerCase()] ?? color;
 
 // ---------------------------------------------------------------------------
 // Color palette
 // ---------------------------------------------------------------------------
-
-// FIXME can't put to utils.ts rn because of circular dependency
-const pick = <R extends Record<string, any>, K extends readonly (keyof R)[]>(
-  source: R,
-  keys: K,
-) => {
-  return keys.reduce((acc, key: K[number]) => {
-    if (key in source) {
-      acc[key] = source[key];
-    }
-    return acc;
-  }, {} as Pick<R, K[number]>) as Pick<R, K[number]>;
-};
 
 export type ColorTuple = readonly [string, string, string, string, string];
 
@@ -192,7 +64,7 @@ export const DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX = 1;
 
 export const COLOR_PALETTE = {
   transparent: "transparent",
-  black: "#1e1e1e",
+  black: light.ink,
   white: "#ffffff",
   // open-color from https://github.com/yeun/open-color/blob/master/open-color.js
   // corresponds to indexes [0,2,4,6,8] (weights: 50, 200, 400, 600, 800)
@@ -214,19 +86,6 @@ export const COLOR_PALETTE = {
 export type ColorPalette = typeof COLOR_PALETTE;
 export type ColorPickerColor = keyof typeof COLOR_PALETTE;
 
-const COMMON_ELEMENT_SHADES = pick(COLOR_PALETTE, [
-  "cyan",
-  "blue",
-  "violet",
-  "grape",
-  "pink",
-  "green",
-  "teal",
-  "yellow",
-  "orange",
-  "red",
-]);
-
 // quick picks defaults
 // -----------------------------------------------------------------------------
 
@@ -235,37 +94,33 @@ const COMMON_ELEMENT_SHADES = pick(COLOR_PALETTE, [
  * reorder) preserves it */
 export const COLOR_TOP_PICKS_SLOTS = 5;
 
-// ORDER matters for positioning in quick picker
 export const DEFAULT_ELEMENT_STROKE_PICKS = [
-  COLOR_PALETTE.black,
-  COLOR_PALETTE.red[DEFAULT_ELEMENT_STROKE_COLOR_INDEX],
-  COLOR_PALETTE.green[DEFAULT_ELEMENT_STROKE_COLOR_INDEX],
-  COLOR_PALETTE.blue[DEFAULT_ELEMENT_STROKE_COLOR_INDEX],
-  COLOR_PALETTE.yellow[DEFAULT_ELEMENT_STROKE_COLOR_INDEX],
+  light.ink,
+  light.accent,
+  "#447604",
+  light.warn,
+  light.bad,
 ] as ColorTuple;
 
-// ORDER matters for positioning in quick picker
 export const DEFAULT_ELEMENT_BACKGROUND_PICKS = [
-  COLOR_PALETTE.transparent,
-  COLOR_PALETTE.red[DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX],
-  COLOR_PALETTE.green[DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX],
-  COLOR_PALETTE.blue[DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX],
-  COLOR_PALETTE.yellow[DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX],
+  "transparent",
+  light["accent-soft"],
+  light.add,
+  light.mark,
+  light.del,
 ] as ColorTuple;
 
-// ORDER matters for positioning in quick picker.
-// Same as element background picks, with `transparent` (a no-op fill for the
-// bucket tool) swapped for white.
+// Same, with `transparent` (a no-op fill for the bucket tool) swapped for white.
 export const BUCKET_FILL_BACKGROUND_PICKS = [
   COLOR_PALETTE.white,
-  COLOR_PALETTE.red[DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX],
-  COLOR_PALETTE.green[DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX],
-  COLOR_PALETTE.blue[DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX],
-  COLOR_PALETTE.yellow[DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX],
+  light["accent-soft"],
+  light.add,
+  light.mark,
+  light.del,
 ] as ColorTuple;
 
 // sticky notes are their own color domain (own defaults, own picks)
-export const DEFAULT_STICKY_NOTE_BG = "#ffdf6b";
+export const DEFAULT_STICKY_NOTE_BG: string = light.mark;
 
 export const STICKY_NOTE_STROKE_PICKS: ColorTuple =
   DEFAULT_ELEMENT_STROKE_PICKS;
@@ -274,10 +129,10 @@ export const STICKY_NOTE_STROKE_PICKS: ColorTuple =
 // first one is `DEFAULT_STICKY_NOTE_BG`. Never transparent.
 export const STICKY_NOTE_BACKGROUND_PICKS = [
   DEFAULT_STICKY_NOTE_BG,
-  COLOR_PALETTE.pink[1],
-  COLOR_PALETTE.green[1],
-  COLOR_PALETTE.blue[1],
-  COLOR_PALETTE.orange[1],
+  light["accent-soft"],
+  light.add,
+  light.del,
+  light.bg,
 ] as ColorTuple;
 
 // ORDER matters for positioning in quick picker
@@ -296,27 +151,27 @@ export const DEFAULT_CANVAS_BACKGROUND_PICKS = [
 // palette defaults
 // -----------------------------------------------------------------------------
 
-export const DEFAULT_ELEMENT_STROKE_COLOR_PALETTE = {
-  // 1st row
+// lemux's: its ink and accent, the five of shared_files/lemux-palette.json, and its marks
+const LEMUX_PALETTE: { [name: string]: string } = {
   transparent: COLOR_PALETTE.transparent,
   white: COLOR_PALETTE.white,
-  gray: COLOR_PALETTE.gray,
-  black: COLOR_PALETTE.black,
-  bronze: COLOR_PALETTE.bronze,
-  // rest
-  ...COMMON_ELEMENT_SHADES,
-} as const;
+  gray: light["ink-2"],
+  black: light.ink,
+  accent: light.accent,
+  forestMoss: "#447604",
+  mossGreen: "#6cc551",
+  aquamarine: "#9ffcdf",
+  oceanMist: "#52ad9c",
+  granite: "#47624f",
+  yellow: light.mark,
+  orange: light.warn,
+  red: light.bad,
+  green: light.add,
+  teal: light["accent-soft"],
+};
 
-// ORDER matters for positioning in pallete (5x3 grid)s
-export const DEFAULT_ELEMENT_BACKGROUND_COLOR_PALETTE = {
-  transparent: COLOR_PALETTE.transparent,
-  white: COLOR_PALETTE.white,
-  gray: COLOR_PALETTE.gray,
-  black: COLOR_PALETTE.black,
-  bronze: COLOR_PALETTE.bronze,
-
-  ...COMMON_ELEMENT_SHADES,
-} as const;
+export const DEFAULT_ELEMENT_STROKE_COLOR_PALETTE = LEMUX_PALETTE;
+export const DEFAULT_ELEMENT_BACKGROUND_COLOR_PALETTE = LEMUX_PALETTE;
 
 // color palette helpers
 // -----------------------------------------------------------------------------

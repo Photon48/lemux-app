@@ -15,6 +15,14 @@ const OUT = path.join(HERE, '..', 'web', 'app', 'excalidraw');
 const check = process.argv.includes('--check');
 const to = check ? fs.mkdtempSync(path.join(os.tmpdir(), 'lemux-excalidraw-')) : OUT;
 
+// lemux's own colours, from the one place they are written
+const styles = fs.readFileSync(path.join(HERE, '..', 'web', 'app', 'style.css'), 'utf8');
+const [day, night] = [...styles.matchAll(/:root \{([^}]*)\}/g)].map(([, body]) =>
+  Object.fromEntries([...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]))
+);
+const colors = { light: day, dark: { ...day, ...night } };
+const vars = (o) => Object.entries(o).map(([k, v]) => `--${k}: ${v};`).join('');
+
 const sources = {
   name: 'sources',
   setup(b) {
@@ -25,6 +33,11 @@ const sources = {
       const file = ['.ts', '.tsx', '/index.ts'].map((x) => base + x).find((f) => fs.existsSync(f));
       return file ? { path: file } : { errors: [{ text: `no source for ${p}` }] };
     });
+    b.onResolve({ filter: /^lemux-colors\.css$/ }, () => ({ path: 'lemux-colors.css', namespace: 'lemux' }));
+    b.onLoad({ filter: /.*/, namespace: 'lemux' }, () => ({
+      contents: `:root{${vars(day)}color-scheme:light}@media (prefers-color-scheme:dark){:root{${vars(night)}color-scheme:dark}}`,
+      loader: 'css',
+    }));
     b.onLoad({ filter: /\.scss$/ }, ({ path: file }) => ({
       contents: sass.compile(file, { logger: sass.Logger.silent }).css,
       loader: 'css',
@@ -49,6 +62,7 @@ const result = await build({
   define: {
     'import.meta.env': JSON.stringify({ MODE: 'production', DEV: false, PROD: true }),
     'process.env.NODE_ENV': '"production"',
+    __LEMUX_COLORS__: JSON.stringify(colors),
   },
   logLevel: 'warning',
 });

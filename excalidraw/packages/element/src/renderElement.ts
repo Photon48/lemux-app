@@ -567,9 +567,7 @@ const drawElementOnCanvas = (
                 height: img.naturalHeight,
               };
 
-          const shouldInvertImage =
-            renderConfig.theme === THEME.DARK &&
-            cacheEntry?.mimeType === MIME_TYPES.svg;
+          const shouldInvertImage: boolean = false; // lemux: a picture is shown as it is, in dark too
 
           if (shouldInvertImage && isSafari) {
             const devicePixelRatio = renderConfig.scale || 1;

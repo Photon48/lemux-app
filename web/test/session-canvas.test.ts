@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { changes, inside, line, look, nameOf, paste, regionsIn, type El } from '../server/parts/regions.js';
+import {
+  changes,
+  free,
+  inside,
+  line,
+  look,
+  nameOf,
+  paste,
+  regionsIn,
+  type El,
+} from '../server/parts/regions.js';
 import {
   canvasSaid,
   hasCanvas,
@@ -171,6 +181,11 @@ test('a merged canvas is pasted clear of what is there, in a frame, with its reg
   const api = came.find((e) => e.type === 'rectangle' && e.x > 1000)!;
   assert.notEqual(api.id, 'api');
 });
+test('a name that is taken gets a number, and a number of its own gets the next', () => {
+  assert.equal(free('flow', ['Flow']), 'flow 2');
+  assert.equal(free('region 1', ['region 1', 'region 2']), 'region 3');
+  assert.equal(free('phase 1', ['phase 1']), 'phase 1 2');
+});
 test('pasting a pasted canvas on keeps one frame around it all, and an empty one adds nothing', () => {
   const once = paste(drawing(), [], 'Radar').elements;
   const twice = paste(once, drawing(), 'Tiles').elements;
@@ -226,6 +241,13 @@ test('a region’s picture is asked for until it is made, and again once the dra
   assert.deepEqual(draw(), []);
   const next = drawing();
   next[0].version = 2; // the phone, outside the region
+  keep(of('a'), next, []);
+  assert.deepEqual(
+    draw().map((d) => d.key),
+    ['whole']
+  );
+  for (const d of draw()) picture(of('a'), d.key, d.digest, PNG);
+  Object.assign(next[8], { version: 2, customData: { region: 'the core' } }); // its name is on the whole one
   keep(of('a'), next, []);
   assert.deepEqual(
     draw().map((d) => d.key),

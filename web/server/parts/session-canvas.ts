@@ -116,6 +116,8 @@ function now(dir: string, scene = sceneIn(dir)) {
     ...x,
     seen: R.look(all, x.region, pictures),
     ids: R.inside(all, x.region).map((e) => e.id),
+    // what its picture shows: on the whole canvas's, the regions and their names as well
+    look: x.region ? R.digest(R.inside(all, x.region)) : R.digest(all),
   }));
 }
 // what the page needs to know after a save: which pictures to make, and which regions cc is behind on
@@ -126,8 +128,8 @@ export function stateOf(dir: string, scene = sceneIn(dir)) {
   return {
     rev: scene.rev,
     draw: all
-      .filter((x) => x.ids.length && made[x.key] !== x.seen.digest)
-      .map((x) => ({ key: x.key, digest: x.seen.digest, ids: x.ids })),
+      .filter((x) => x.ids.length && made[x.key] !== x.look)
+      .map((x) => ({ key: x.key, digest: x.look, ids: x.ids })),
     changed: all
       .filter((x) => Object.hasOwn(read, x.key) && read[x.key].digest !== x.seen.digest)
       .map((x) => x.key),
@@ -193,7 +195,7 @@ async function reads(app: App, me: string, said: string): Promise<string> {
   const rows = Object.values(x.seen.things);
   const which = x.name ? `The region ${JSON.stringify(x.name)}` : 'The canvas of this session';
   // the page draws the picture; asked, it draws one that is missing or behind
-  const right = () => madeIn(dir)[x.key] === x.seen.digest;
+  const right = () => madeIn(dir)[x.key] === x.look;
   if (rows.length && !right()) {
     app.broadcast({ type: 'canvas-pictures', id: x.id });
     for (let ms = 0; ms < WAIT && !right(); ms += 150) await wait(150);
@@ -210,7 +212,9 @@ async function reads(app: App, me: string, said: string): Promise<string> {
   app.broadcast({ type: 'canvas', id: x.id });
   return [
     rows.length ? `${which}, as it is now. The person drew it.` : `${which} is empty now.`,
-    ...(rows.length ? [drawn, `On it:\n${rows.map((r) => `- ${r}`).join('\n')}`] : []),
+    ...(rows.length
+      ? [drawn, `${x.region ? 'Inside it' : 'On it'}:\n${rows.map((r) => `- ${r}`).join('\n')}`]
+      : []),
     ...(x.key === WHOLE && names
       ? [`Its regions: ${names}. To read one, run: workshop canvas "<name>"`]
       : []),

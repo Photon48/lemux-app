@@ -193,8 +193,10 @@ const bounds = (all: El[]) => {
 };
 export function free(name: string, taken: Iterable<string>): string {
   const all = new Set([...taken].map((t) => t.toLowerCase()));
+  // one that was never named, "region 1", takes the next number and not a second one
+  const base = /^region \d+$/i.test(name) ? 'region' : name;
   let out = name;
-  for (let n = 2; all.has(out.toLowerCase()); n++) out = `${name} ${n}`;
+  for (let n = 2; all.has(out.toLowerCase()); n++) out = `${base} ${n}`;
   return out;
 }
 // What is on one canvas, pasted onto another to the right of everything there, in a frame that

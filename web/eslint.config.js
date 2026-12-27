@@ -5,7 +5,7 @@ import prettier from 'eslint-config-prettier';
 import globals from 'globals';
 
 export default tseslint.config(
-  { ignores: ['node_modules/', 'design/'] },
+  { ignores: ['node_modules/', 'design/', 'app/excalidraw/'] }, // the last is built, from excalidraw/
   js.configs.recommended,
   {
     files: ['server/**/*.ts', 'test/**/*.ts'],
