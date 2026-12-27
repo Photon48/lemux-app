@@ -73,6 +73,11 @@ Each git branch gets its own folder (a git worktree) and its own list of
 sessions, so work there leaves `main` alone. The switcher at the top moves
 between branches.
 
+A spec gets all of that by itself. Starting one makes its branch, folder and
+pull request; its work is saved and pushed as the session goes, and each percent
+is a point it can go back to. Drag it to **Completed** to merge it into `main`
+as one commit.
+
 <p align="center">
   <img src="assets/branches.webp" alt="The branch switcher opened, a branch picked, and its session running in a worktree of its own." width="100%">
 </p>

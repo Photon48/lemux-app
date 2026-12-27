@@ -49,6 +49,17 @@ const NUDGES = [
     },
   },
   {
+    // main and its spec changed the same lines: the app merged nothing, and it waits for its session
+    kind: 'collision',
+    news: true,
+    about: (s) => {
+      const x = specs().find((y) => y.holder === s.id && y.group === 'doing' && y.collision);
+      return x && `${x.name}\n${x.collision.join()}`;
+    },
+    says: (s, about) =>
+      `${aboutSpec(about).name} and main changed the same lines. Send this session a message and it will settle them, or ask you which is right.`,
+  },
+  {
     kind: 'staging',
     news: true,
     about: (s) => specs().find((x) => x.holder === s.id && x.group === 'doing' && x.progress === 100)?.name,

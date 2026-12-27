@@ -975,3 +975,50 @@ test('a pass is a line of the spec’s history, and passing to its holder is not
   assert.deepEqual(readersOf(w), ['R', 'A']);
   assert.deepEqual(w.specs[SPEC].history, [{ at: 7, by: 'person', what: 'pass', session: 'B' }]);
 });
+
+// ---------- what was saved ----------
+const HERE = { folder: '/p/x', main: 'main', merge: 'git merge origin/main' };
+const SAVE = { commit: 'c1', made: true, skipped: [], unsent: '' };
+test('a collision and left-out files are told once, and are gone from the record when they are gone', () => {
+  const w = W.empty();
+  const hit = { ...SAVE, collision: ['a.ts'], skipped: ['.env'] };
+  const [one, two] = W.saved(w, 'x.md', hit, HERE, 5);
+  assert.match(one, /main and x\.md changed the same lines: a\.ts\. In \/p\/x run: git merge origin\/main/);
+  assert.match(two, /look like secrets: \.env/);
+  assert.deepEqual(W.saved(w, 'x.md', hit, HERE), []);
+  W.saved(w, 'x.md', SAVE, HERE); // a save that did not look at main says nothing of the collision
+  assert.deepEqual(w.specs['x.md'].collision, ['a.ts']);
+  W.saved(w, 'x.md', { ...SAVE, made: false, collision: [] }, HERE, 9);
+  assert.equal(w.specs['x.md'].collision, undefined);
+  assert.equal(w.specs['x.md'].skipped, undefined);
+});
+test('a merge that is not finished is told, and changes nothing on the record', () => {
+  const w = W.empty();
+  assert.match(W.saved(w, 'x.md', { ...SAVE, open: ['a.ts'] }, HERE)[0], /a\.ts still have both sides/);
+  assert.equal(w.specs['x.md'].saved, undefined);
+});
+test('a checkpoint sets the percent, and the last one at a percent is the one gone back to', () => {
+  const w = W.empty();
+  W.checkpoint(w, 'x.md', { percent: 40, commit: 'c1', at: 1 });
+  W.checkpoint(w, 'x.md', { percent: 70, commit: 'c2', at: 2, note: 'the toggle works' });
+  W.checkpoint(w, 'x.md', { percent: 40, commit: 'c3', at: 3 });
+  assert.equal(W.checkpointAt(w, 'x.md', 40)?.commit, 'c3');
+  assert.equal(W.checkpointAt(w, 'x.md', 50), undefined);
+  W.wentBack(w, 'x.md', { percent: 70, commit: 'c4', at: 4 }, 'A');
+  assert.equal(w.specs['x.md'].progress, 70);
+  assert.deepEqual(w.specs['x.md'].history, [{ at: 4, by: 'A', what: 'back', why: '70%', progress: 40 }]);
+});
+test('a spec built on another branch leaves what was saved on the one before', () => {
+  const w = W.empty();
+  W.builtOn(w, 'x.md', 'one');
+  W.checkpoint(w, 'x.md', { percent: 40, commit: 'c1', at: 1 });
+  W.builtOn(w, 'x.md', 'one');
+  assert.equal(w.specs['x.md'].checkpoints?.length, 1);
+  W.builtOn(w, 'x.md', 'two');
+  assert.equal(w.specs['x.md'].checkpoints, undefined);
+  assert.equal(W.branchTaken(w, 'two', 'y.md'), true);
+  assert.equal(W.branchTaken(w, 'two', 'x.md'), false);
+});
+test('a pull request closed without merging does not make a spec Completed', () => {
+  assert.match(may('staging', 'done', { ...READY, pr: 'closed' }), /closed and not merged/);
+});

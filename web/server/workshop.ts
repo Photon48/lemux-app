@@ -147,7 +147,7 @@ export const isSession = (by: Who) => by !== PERSON && by !== OUTSIDE && by !== 
 export type Event = {
   at: number;
   by: Who;
-  what: 'move' | 'override' | 'pass' | 'put back' | 'rename';
+  what: 'move' | 'override' | 'pass' | 'put back' | 'rename' | 'back';
   from?: Key;
   to?: Key;
   progress?: number; // the percent it had at that moment
@@ -157,7 +157,21 @@ export type Event = {
 export type Override = { by: string; why: string; at: number };
 // one code override: a session changed code on a branch with no spec, and why. `open`: it still may
 export type CodeOverride = Override & { branch: string; open?: true };
-export type SpecRec = {
+// a save that carries a percent: what the code was when the holder said so
+export type Checkpoint = { percent: number; commit: string; at: number; note?: string };
+// What the app's git (saves.ts) did last for a spec, on the branch it is built on.
+export type Kept = {
+  pr?: number; // its pull request
+  subject?: string; // its one line on main, and the pull request's title
+  saved?: number; // when its work was last saved
+  checkpoints?: Checkpoint[]; // oldest first
+  unsent?: string; // the last save did not reach the remote, and why
+  collision?: string[]; // main changed the same lines, in these files
+  skipped?: string[]; // files left out of the saves, because they look like secrets
+};
+const KEPT_OF: (keyof Kept)[] = ['pr', 'subject', 'saved', 'checkpoints', 'unsent', 'collision', 'skipped'];
+export type SpecRec = Kept & {
+  tidy?: true; // merged: its folder and branch go once no session is at work in it
   holder?: string;
   readers: string[];
   progress?: number; // once it has been In progress; gone again in Draft
@@ -316,7 +330,7 @@ export type Facts = {
   progress?: number;
   holder?: string; // who would hold it once it is In progress: the one named, else the one it has
   branch?: string; // the branch it would be built on; undefined when none was found
-  pr?: 'open' | 'merged' | 'none'; // 'none': it has no pull request, or the project has none
+  pr?: 'open' | 'merged' | 'closed' | 'none'; // 'none': it has no pull request, or the project has none
 };
 // May this spec go from one status to the other? Nothing when it may, else why not.
 // `hint`: with the command that is the next step, for a session; the person is told the reason alone.
@@ -333,7 +347,9 @@ export function mayMove(name: string, from: Group, to: Group, facts: Facts, hint
     return `Refused. ${name} is at ${facts.progress}%. A spec is ${goal} only at 100%.${next}`;
   }
   if (r.merged && facts.pr === 'open')
-    return `Refused. The pull request of ${name} is not merged yet. A spec is Completed once it is.`;
+    return `Refused. The pull request of ${name} is not merged yet. Only the person merges it: they move the spec to Completed, or merge it on GitHub.`;
+  if (r.merged && facts.pr === 'closed')
+    return `Refused. The pull request of ${name} was closed and not merged. To go on with it, move the spec back to In progress.`;
   if (r.started && !facts.holder)
     return `Refused. ${name} needs a session to build it. ${hint ? `Run: workshop move ${name} ${WORD.doing}` : 'Drag it onto a session.'}`;
   if (r.started && facts.branch === undefined) return `Refused. No branch was found to build ${name} on.`;
@@ -368,7 +384,7 @@ export function move(
   if (to === 'wip') Reflect.deleteProperty(s, 'progress');
   if (to === 'doing') {
     s.progress ??= 0;
-    if (more.branch !== undefined) s.branch = more.branch;
+    if (more.branch !== undefined) builtOn(w, name, more.branch);
   }
   if (to === 'done') {
     Reflect.deleteProperty(s, 'holder');
@@ -385,6 +401,83 @@ export function move(
     ...(before === undefined ? {} : { progress: before }),
   });
 }
+
+// The branch it is built on. On another one than before, what was saved there is not its own.
+export function builtOn(w: Workshop, name: string, branch: string) {
+  const s = specOf(w, name);
+  if (s.branch !== undefined && s.branch !== branch) for (const k of KEPT_OF) Reflect.deleteProperty(s, k);
+  s.branch = branch;
+}
+
+// ---------- specs: what was saved ----------
+// What a save came to. It gives what the session has to be told of it: a collision with main, or
+// files left out, once each and not at every save.
+export type SaveSaid = {
+  commit: string;
+  made: boolean;
+  skipped: string[];
+  unsent: string;
+  open?: string[];
+  collision?: string[];
+};
+const listed = (files: string[]) =>
+  files.length > 6 ? `${files.slice(0, 6).join(', ')} and ${files.length - 6} more` : files.join(', ');
+export function saved(
+  w: Workshop,
+  name: string,
+  x: SaveSaid,
+  says: { folder: string; main: string; merge: string },
+  at = Date.now()
+): string[] {
+  const s = specOf(w, name);
+  if (x.open)
+    return [
+      `The merge in ${says.folder} is not finished: ${listed(x.open)} still have both sides in them. Nothing of ${name} is saved until they are settled.`,
+    ];
+  const had = { collision: s.collision?.join(), skipped: s.skipped?.join() };
+  const keep = <K extends keyof Kept>(k: K, v: Kept[K] | undefined | '') => {
+    if (v === undefined || v === '' || (Array.isArray(v) && !v.length)) Reflect.deleteProperty(s, k);
+    else s[k] = v as SpecRec[K];
+  };
+  if (x.made || s.saved === undefined) s.saved = at;
+  keep('unsent', x.unsent);
+  keep('skipped', x.skipped);
+  if (x.collision) keep('collision', x.collision);
+  return [
+    ...(s.collision && s.collision.join() !== had.collision
+      ? [
+          `${says.main} and ${name} changed the same lines: ${listed(s.collision)}. In ${says.folder} run: ${says.merge}. Settle those files. The next save carries it. Ask the person where the two cannot both be right.`,
+        ]
+      : []),
+    ...(s.skipped && s.skipped.join() !== had.skipped
+      ? [`Left out of the saves of ${name}, because they look like secrets: ${listed(s.skipped)}.`]
+      : []),
+  ];
+}
+export function checkpoint(w: Workshop, name: string, c: Checkpoint) {
+  const s = specOf(w, name);
+  s.progress = c.percent;
+  s.checkpoints = [...(s.checkpoints ?? []), c].slice(-KEPT);
+}
+// the last time it was at that percent
+export const checkpointAt = (w: Workshop, name: string, percent: number) =>
+  w.specs[name]?.checkpoints?.filter((c) => c.percent === percent).at(-1);
+export function wentBack(w: Workshop, name: string, c: Checkpoint, by: Who) {
+  const s = specOf(w, name);
+  const was = s.progress;
+  checkpoint(w, name, c);
+  s.saved = c.at;
+  record(s, {
+    at: c.at,
+    by,
+    what: 'back',
+    why: `${c.percent}%`,
+    ...(was === undefined ? {} : { progress: was }),
+  });
+}
+// Is that branch another spec's, one that is Completed included?
+export const branchTaken = (w: Workshop, branch: string, name: string) =>
+  Object.entries(w.specs).some(([n, s]) => n !== name && s.branch === branch);
 
 // ---------- specs: the percent ----------
 // It exists once a spec has been In progress, changes only there, and is set by its holder.
@@ -534,7 +627,7 @@ function needsSpec(
     return 'Refused. You hold no spec that is In progress, so you cannot change the project. To build a spec, take one that is in To do (workshop take <spec>) and start it (workshop move <spec> in-progress).';
   return {
     wip: `Refused. ${s.name} is a Draft, and a Draft is not built. When the person says it is good, move it to To do, then start it: workshop move ${s.name} ${WORD.doing}`,
-    todo: `Refused. ${s.name} is in To do. To start building it, run in the folder of its branch: workshop move ${s.name} ${WORD.doing}`,
+    todo: `Refused. ${s.name} is in To do. To start building it, run: workshop move ${s.name} ${WORD.doing}`,
     staging: `Refused. ${s.name} is in Staging, where the code is closed too. To fix something, move it back: workshop move ${s.name} ${WORD.doing}`,
     doing: `Refused. ${s.name} is In progress.`,
     done: `Refused. ${s.name} is Completed.`,

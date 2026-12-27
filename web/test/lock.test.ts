@@ -454,3 +454,31 @@ test('a session writes its own widgets with no spec, and no other session’s', 
   refused(run('B', `rm ${of('A', 'flight.html')}`), /widgets of another session/);
   allowed(read('B', of('A', 'flight.html')));
 });
+
+// ---------- only the person merges ----------
+test('a session is refused every way of merging a spec into main', (t) => {
+  fs.writeFileSync(spec('in_progress_specs/build.md'), '# Build');
+  t.after(() => fs.rmSync(spec('in_progress_specs/build.md')));
+  for (const command of [
+    'gh pr merge 7 --squash',
+    'cd src && gh pr merge',
+    'gh -R a/b pr merge 7',
+    'gh pr -R a/b merge 7',
+    'gh api -X PUT repos/a/b/pulls/7/merge',
+    'gh api -X PUT "repos/a/b/pulls/7/merge"',
+    'gh api graphql -f query="mutation { mergePullRequest(input: {}) { clientMutationId } }"',
+    'git push origin hover:main',
+    'git push origin HEAD:refs/heads/main',
+    'git merge --squash hover',
+    'git merge origin/hover',
+  ])
+    refused(sh('A', command), /Only the person merges a spec/);
+  for (const command of [
+    'gh pr view 7',
+    'gh pr list --state merged',
+    'git log --merges',
+    'git merge origin/main',
+    'git commit -m "docs: say how gh pr merge works"',
+  ])
+    allowed(sh('A', command, branch));
+});

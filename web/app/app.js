@@ -514,7 +514,17 @@ const marksOf = (s) =>
     ...(s.overrides ?? []).map((o) =>
       mark('warn', `text open: ${nameOf(o.by)}`, `Under an override: ${o.why}`)
     ),
-    s.uncommitted && mark('', 'not committed', 'Its file was moved or changed and is not committed yet.'),
+    s.collision &&
+      mark(
+        'bad',
+        'collision with main',
+        `Main and this spec changed the same lines: ${s.collision.join(', ')}. Its session settles it.`
+      ),
+    s.unsent && mark('warn', 'saved, not sent', `Saved on this machine. The next save sends it. ${s.unsent}`),
+    s.saved &&
+      !s.unsent &&
+      !s.collision &&
+      mark('', 'saved', `Saved ${when(s.saved)}${s.pr ? `, in pull request ${s.pr}` : ''}`),
   ].filter(Boolean);
 
 // drawn again only when what it says has changed: no blink, and no button gone from under a click
@@ -546,7 +556,9 @@ async function loadShop() {
 }
 const change = guard(async (what, body) => {
   try {
-    await api('/api/workshop/' + what, body);
+    const r = await api('/api/workshop/' + what, body);
+    if (r?.says) toast(r.says, 8000);
+    return r;
   } finally {
     await loadShop();
   }
@@ -720,7 +732,9 @@ function pastLine(e) {
             ? `passed it to ${e.to_who}`
             : e.what === 'rename'
               ? `renamed it from ${e.why}`
-              : e.what;
+              : e.what === 'back'
+                ? `went back to ${e.why}, from ${e.progress}%`
+                : e.what;
   return h('li', {}, h('span', { className: 'lab', textContent: when(e.at) }), ` ${e.who} ${did}`);
 }
 // renamed by the app, so that it keeps its session, its percent and its history
@@ -952,6 +966,10 @@ function moveTo(name, group) {
   keepFold('spec:' + group, true); // seen where it lands
   drawn.delete($('#specs'));
   drawn.delete($('#viewer-head')); // a refused move leaves the list on the status it has
+  const to = st.shop.groups.find((g) => g.key === group);
+  // the git under these takes a few seconds
+  if (group === 'done') toast(`Merging ${name}…`, 30_000);
+  else if (group === 'staging') toast(`Moving ${name} to ${to.name}…`, 30_000);
   return change('move', { spec: name, group });
 }
 // dropped on the working area: the open session can read it, and its name goes into the prompt
