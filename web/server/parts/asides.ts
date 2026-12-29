@@ -22,9 +22,10 @@ type Asides = Record<string, Aside>; // by the id of the copy
 
 // ---------- the rules ----------
 export const promptFor = (excerpt: string, question: string) =>
-  `Re “${excerpt}”: ${question || 'tell me more about this.'}
-
-(This one answer is shown in a small card over those words. Answer in a few short sentences, without headings. You can read files if you must, and change nothing in this answer.)`;
+  `Re “${excerpt}”: ${question || 'tell me more about this.'}`;
+// told to the copy beside the question, so that it is not in the way when the person continues in it
+export const BRIEF =
+  'This one answer is shown in a small card over the words the person highlighted. Answer in a few short sentences, without headings. You can read files if you must; change nothing in this answer.';
 
 // what `claude -p --output-format json` printed: the answer, or why there is none
 export function answerOf(out: string, err: string): { answer?: string; failed?: string } {

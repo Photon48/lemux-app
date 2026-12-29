@@ -62,7 +62,7 @@ export function wordsOf(lines, width) {
 }
 
 // ---------- on a terminal ----------
-const LABEL = / *Jump to bottom \(click\) ↓ */; // the CLI's own, over whatever line is under it
+const LABEL = / *(?:Jump to bottom|\d+ new messages?) \(click\) ↓ */; // the CLI's own, over whatever line is under it
 const passed = new WeakSet(); // clicks that are the CLI's
 // `inputTop()`: the row the input box starts on. `onPick(text, { input })`: something was
 // highlighted, in the input box or in what cc wrote.

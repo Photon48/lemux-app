@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { answerOf, moved, promptFor, type Aside } from '../server/parts/asides.js';
 
 test('the question says which words it is about, and an empty one asks for more', () => {
-  assert.match(promptFor('PID loop', 'what is this?'), /^Re “PID loop”: what is this\?\n/);
-  assert.match(promptFor('PID loop', ''), /^Re “PID loop”: tell me more about this\.\n/);
+  assert.match(promptFor('PID loop', 'what is this?'), /^Re “PID loop”: what is this\?$/);
+  assert.match(promptFor('PID loop', ''), /^Re “PID loop”: tell me more about this\.$/);
 });
 
 test('an answer, or why there is none', () => {

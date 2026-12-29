@@ -25,7 +25,7 @@ import { lastEdited, type Last } from './lastedited.js';
 import { shared } from './parts/shared.js';
 import { closed, merge, mergeNow, draftAfter, reopened } from './parts/merge.js';
 import { firstPrompt } from './parts/first-prompt.js';
-import { asides, type Aside } from './parts/asides.js';
+import { asides, BRIEF, type Aside } from './parts/asides.js';
 import { search } from './parts/search.js';
 import { widgetNames, widgetSaid, widgets, type Shelf } from './parts/widgets.js';
 
@@ -270,6 +270,7 @@ function lockSays(me: string, b: Record<string, unknown>): string {
       reshape((w) => (notes = W.notesFor(w, me)));
       says.push(`From lemux-app, since your last turn:\n${notes.map((n) => `- ${n}`).join('\n')}`);
     }
+    if (load().asides[me]) says.push(BRIEF);
     const names = aliasesSay(me, str(b.prompt));
     if (names) says.push(names);
     return says.length ? JSON.stringify(L.told(says.join('\n\n'))) : '';
