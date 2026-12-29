@@ -1,6 +1,6 @@
 /* widgets: the first tab of the bar on the right */
 #widgets {
-  gap: 10px;
+  gap: 12px;
 }
 #widgets > * {
   flex: none;
@@ -10,35 +10,28 @@
   justify-content: space-between;
   align-items: center;
   min-height: 20px;
-  font: 600 11px/1 var(--body);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-2);
+  font: 600 18px/1.1 var(--head);
+  color: var(--sun);
 }
 .wlab button {
-  color: var(--accent);
-  font: 500 12px/1.5 var(--body);
-  letter-spacing: 0;
-  text-transform: none;
+  color: var(--aqua);
+  font: 500 13px/1.5 var(--body);
 }
 .wnone,
 .whole {
   margin: 0;
   padding: 22px 14px;
   border: 1px dashed var(--line);
-  border-radius: 10px;
   color: var(--ink-2);
   font-size: 12.5px;
   text-align: center;
 }
 .wcard {
-  background: var(--panel);
+  background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: 10px;
   overflow: hidden;
   cursor: grab;
-  transition: box-shadow 0.25s;
-  animation: wland 0.3s ease-out;
+  animation: wland var(--move);
 }
 @keyframes wland {
   from {
@@ -49,18 +42,18 @@
 .wcard:hover {
   border-color: var(--ink-2);
 }
-.wcard.kept {
-  border-color: var(--accent);
+.wcard:not(.folded, .making) {
+  border-color: var(--sun);
+  box-shadow: 4px 4px 0 var(--sun);
 }
 .wcard.live {
   cursor: default;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent);
+  outline: 1px solid var(--aqua);
+  border-color: var(--aqua);
 }
 .wcard.moved,
 .wcard.hit {
-  border-color: var(--mark-ink);
-  box-shadow: 0 0 0 3px var(--mark);
+  outline: 3px solid var(--sun);
 }
 .wcard.made {
   display: none;
@@ -70,8 +63,8 @@
   align-items: center;
   min-height: 34px;
   padding: 2px 4px 2px 12px;
-  font-size: 13px;
-  font-weight: 600;
+  font: 600 18px/1.1 var(--head);
+  color: var(--sun);
 }
 .wcard header .t {
   flex: 1;
@@ -85,16 +78,15 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
   color: var(--ink-2);
 }
 .wcard header button:hover {
-  background: var(--bg);
+  background: var(--here);
   color: var(--ink);
 }
 .wcard.kept .lock {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--here);
+  color: var(--aqua);
 }
 .wcard header svg {
   width: 15px;
@@ -134,7 +126,7 @@
 .wwrong {
   margin: 0;
   padding: 0 12px 10px;
-  color: var(--bad);
+  color: var(--peach);
   font-size: 12px;
 }
 .wlinks {
@@ -154,7 +146,7 @@
   position: fixed;
   inset: 0;
   z-index: 40;
-  background: rgba(0, 0, 0, 0.5);
+  background: color-mix(in srgb, var(--ground) 70%, transparent);
 }
 .wcard.big {
   position: fixed;
@@ -166,11 +158,10 @@
   overflow: auto;
   transform: translate(-50%, -50%);
   animation: none;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
 }
 .wcard.big header {
   padding: 8px 10px 4px 14px;
-  font-size: 15px;
+  font-size: 22px;
 }
 .wcard.big .grow {
   display: none;
@@ -178,7 +169,7 @@
 /* being made: code that is typed until the widget is there */
 .wcard.making {
   cursor: default;
-  border: 1px dashed var(--accent);
+  border: 1px dashed var(--aqua);
 }
 .wcard.making pre {
   height: 176px;
@@ -198,18 +189,12 @@
   opacity: 0; /* closed, only its mark shows */
 }
 .sq.wpill {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--here);
+  color: var(--aqua);
 }
 .sq.wpill:hover {
-  outline-color: var(--accent);
+  outline-color: var(--aqua);
 }
 .sq.wpill.dim {
   opacity: 0.65;
-}
-@media (prefers-reduced-motion: reduce) {
-  .wcard {
-    animation: none;
-    transition: none;
-  }
 }

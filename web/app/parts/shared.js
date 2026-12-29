@@ -1,15 +1,12 @@
 // shared: the folder's artifacts and who owns them, the open session's own, and the Shared
 // column. Handed the page as window.lemux (see the end of app.js).
+import { ending } from '/parts/listed.js';
 const L = window.lemux;
 const { h, $, st, api, draw, carry, change, nameOf, byId } = L;
 
 let files = []; // in Shared
 const arts = () => st.shop.artifacts ?? [];
-const lab = (textContent) => h('span', { className: 'lab', textContent });
 
-const FILE =
-  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L12.5 4.5v10H4z"/><path d="M9.5 1.5v3h3"/></svg>';
-const fileIcon = () => h('span', { className: 'di', innerHTML: FILE });
 // what cc did with it is known for the open session only, and looked up when the mark is hovered
 const icon = (a) =>
   L.artIcon({
@@ -114,27 +111,6 @@ $('#arts-fold').onclick = () => {
   render();
 };
 
-// ---------- what the open session has ----------
-const artChip = (a) =>
-  carryArt(link(a, 'schip', icon(a), h('span', { className: 't', textContent: a.title })), a);
-// a long run of them is folded: the newest, then how many more
-const KEEP = 3;
-function chips(name, all, chip) {
-  const rest = all.slice(KEEP);
-  return [
-    lab(name),
-    ...all.slice(0, KEEP).map(chip),
-    rest.length > 0 &&
-      h('button', {
-        className: 'schip more',
-        textContent: `+${rest.length}`,
-        onclick: (e) => {
-          e.stopPropagation();
-          L.menu(e.currentTarget, rest.map(chip));
-        },
-      }),
-  ];
-}
 document.addEventListener('dragend', () => ($('#menu').hidden = true));
 // ---------- the bar on the right ----------
 // Two tabs: the open session's widgets (widgets.js fills it), and the project's specs with what is
@@ -161,10 +137,9 @@ L.bar = {
   showing: (key) => open && tab === key,
   light: (key, on) => tabOf(key).classList.toggle('new', on), // something came in while it was not in view
 };
-const [fileList, artList] = [h('div', { className: 'slist' }), h('div', { className: 'slist' })];
+const sharedList = h('div', { className: 'slist' });
 // Two parts, one under the other: the project's specs, which are there whichever session is
 // open, and what is shared with every session. With nothing shared yet, that part says how to.
-const [filesHead, artsHead] = [h('h3', { textContent: 'Files' }), h('h3', { textContent: 'Artifacts' })];
 const nothingYet = h('p', {
   className: 'sempty',
   textContent: 'Drag files and artifacts here to share them with every session.',
@@ -172,20 +147,17 @@ const nothingYet = h('p', {
 const panel = h(
   'div',
   { className: 'panel', id: 'specs-shared' },
-  h('div', { className: 'shut', textContent: 'Specs' }),
   $('#specs-sec'),
-  h('div', { className: 'shead', textContent: 'Shared' }),
+  h('h2', { className: 'shead', textContent: 'Shared' }),
   nothingYet,
-  filesHead,
-  fileList,
-  artsHead,
-  artList
+  sharedList
 );
 col.append(
   h(
     'div',
     { className: 'tabs', role: 'tablist' },
     tabs,
+    h('span', { className: 'ink' }),
     h('button', {
       className: 'fold',
       textContent: '▸',
@@ -204,13 +176,14 @@ const marked = (el, key, value) => {
   el.dataset[key] = value;
   return el;
 };
+// One list of names. A file's ending is fainter; an artifact has none, which tells them apart.
 const sharedFile = (f) => {
+  const [name, end] = ending(f.name);
   const row = marked(
     h(
       'div',
       { className: 'srow', title: f.name, onclick: () => L.bring(st.cur, [{ path: f.file }]) },
-      fileIcon(),
-      h('span', { className: 't', textContent: f.name }),
+      h('span', { className: 't' }, name, end && h('span', { className: 'end', textContent: end })),
       cross(`Remove ${f.name}`, () =>
         L.confirmed(`Remove ${f.name} from Shared?`, 'No session will have it any more.', 'Remove', () =>
           change('shared/remove', { name: f.name })
@@ -223,7 +196,7 @@ const sharedFile = (f) => {
   return carry(row, { name: f.name, places: '#work', onto: (x) => intoPrompt(x, { path: f.file }) });
 };
 function sharedArt(a) {
-  const name = link(a, 'name', icon(a), h('span', { className: 't', textContent: a.title }));
+  const name = link(a, 'name', h('span', { className: 't', textContent: a.title }));
   name.draggable = false; // the row is dragged, not the link in it
   const stop = cross('Stop sharing it', () => change('share', { artifact: a.key, on: false }));
   return carryArt(marked(h('div', { className: 'srow' }, name, stop), 'art', a.key), a);
@@ -296,7 +269,6 @@ function render() {
   if (document.querySelector('.lifted')) return; // something is being dragged; drawn once it is dropped
   const all = arts();
   const shared = all.filter((a) => a.shared);
-  const mine = all.filter((a) => a.owners.includes(st.cur));
 
   const listed = all.filter((a) => a.shared || a.owners.includes(st.cur));
   $('#arts-sec').hidden = !listed.length;
@@ -304,15 +276,8 @@ function render() {
   draw($('#arts-fold'), listed.length, () => ['Artifacts', h('span', { textContent: listed.length })]);
   draw($('#arts'), listed.map(names), () => listed.map(artRow));
 
-  $('#strip').hidden = !st.cur || !(st.shop.specs.length || mine.length);
-  $('#strip-arts').hidden = !mine.length;
-  draw($('#strip-arts'), mine, () => chips('Artifacts', mine, artChip));
-
   nothingYet.hidden = files.length + shared.length > 0;
-  filesHead.hidden = fileList.hidden = !files.length;
-  artsHead.hidden = artList.hidden = !shared.length;
-  draw(fileList, files, () => files.map(sharedFile));
-  draw(artList, shared, () => shared.map(sharedArt));
+  draw(sharedList, [files, shared], () => [...files.map(sharedFile), ...shared.map(sharedArt)]);
   L.lightHeld();
 }
 let asked = 0;

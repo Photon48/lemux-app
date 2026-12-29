@@ -129,7 +129,7 @@ function start(c) {
   fault(c, c.w.error);
   c.frame = h('iframe', { title: c.w.title });
   c.frame.setAttribute('sandbox', 'allow-scripts');
-  c.frame.srcdoc = frameDoc({ html: c.w.html, sets: c.w.sets, numbers, formulas });
+  c.frame.srcdoc = frameDoc({ html: c.w.html, sets: c.w.sets, numbers, formulas, colour: L.colour });
   c.body.append(c.frame);
 }
 function fault(c, error) {

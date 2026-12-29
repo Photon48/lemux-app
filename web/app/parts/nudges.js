@@ -77,7 +77,7 @@ const NUDGES = [
     kind: 'compact',
     about: (s) => said(s) && s.long && s.id,
     says: () => 'This session is getting long. Compact keeps what matters and shortens the rest.',
-    act: ['Compact', () => $('#compact').click()],
+    act: ['Compact', () => L.askCompact(st.cur)],
   },
   {
     kind: 'merge',
@@ -100,6 +100,11 @@ const NUDGES = [
     says: () => 'Drag a widget onto the terminal to ask cc about it. Click it first to use its controls.',
   },
   {
+    kind: 'older',
+    about: () => L.unlisted() && 'older',
+    says: () => 'Older sessions are not listed. Type in Search to find one.',
+  },
+  {
     kind: 'ask',
     about: () => st.sessions.filter((x) => !x.archived).length >= 6 && 'ask',
     says: () => 'Lost track of where something is? Ask lemux, top left, points at the session, spec or file.',
@@ -107,12 +112,10 @@ const NUDGES = [
 ];
 
 const line = h('div', { className: 'nudge-line', hidden: true });
-$('#strip').after(line);
+$('#work').before(line);
 let showing = '';
 function render() {
   const s = byId(st.cur);
-  // the Compact button itself says so too, for as long as the session is long
-  $('#compact')?.classList.toggle('nudge', !!s?.long);
   let tip, about;
   for (const t of s ? NUDGES : []) {
     about = t.about(s);

@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
     <title>lemux</title>
     <link rel="stylesheet" href="/vendor/xterm.css" />
     <link rel="stylesheet" href="/style.css" />
@@ -11,23 +12,65 @@
     <div class="app">
       <aside class="side">
         <div class="side-head">
-          <span class="brand">lemux</span><span class="project" id="project"></span>
+          <span class="brand"
+            ><svg class="lemur" viewBox="15 15 370 380" aria-hidden="true">
+              <g fill="none" stroke-width="13" stroke-linejoin="round" stroke-linecap="round">
+                <path
+                  d="M86 172C28 122 26 48 66 42C102 38 134 56 162 94M314 172C372 122 374 48 334 42C298 38 266 56 238 94"
+                />
+                <path
+                  class="face"
+                  d="M200 70C300 70 345 140 335 210C334 272 286 300 250 340Q200 380 150 340C114 300 66 272 65 210C55 140 100 70 200 70Z"
+                />
+                <path class="lens" d="M85 177A54 54 0 0 1 188 202Z M315 177A54 54 0 0 0 212 202Z" />
+                <circle cx="134" cy="200" r="54" />
+                <circle cx="266" cy="200" r="54" />
+                <path d="M188 200H212M182 334H218" />
+              </g>
+              <circle cx="140" cy="212" r="18" />
+              <circle cx="260" cy="212" r="18" />
+              <path d="M178 288Q200 276 222 288Q216 306 200 308Q184 306 178 288Z" /></svg
+            >lemux</span
+          >
           <div class="bwrap" id="bwrap" hidden>
-            <button class="bsw" id="bsw" aria-haspopup="true" title="Switch branch"></button>
+            <button class="ico" id="bsw" aria-haspopup="true" aria-label="Switch branch">
+              <svg viewBox="0 0 12 12" aria-hidden="true">
+                <circle cx="3" cy="2.5" r="1.5" />
+                <circle cx="3" cy="9.5" r="1.5" />
+                <circle cx="9" cy="2.5" r="1.5" />
+                <path d="M3 4v4M9 4c0 3-6 1.5-6 4" />
+              </svg>
+            </button>
             <div class="bdrop" id="bdrop" hidden></div>
           </div>
-          <div class="bsum" id="bsum" hidden></div>
         </div>
         <div class="sec grow">
-          <h2>Sessions <button id="new">+ session</button></h2>
-          <nav class="tree" id="tree"></nav>
-          <div class="foot">
-            <button id="arch-toggle"></button>
-            <button id="arch-older">archive older ▾</button>
-          </div>
+          <label class="find">
+            <svg viewBox="0 0 14 14" aria-hidden="true">
+              <circle cx="6" cy="6" r="4.2" />
+              <path d="M9.2 9.2L12.5 12.5" />
+            </svg>
+            <input
+              id="find"
+              placeholder="Search"
+              aria-label="Search sessions"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="find-x" title="Clear" aria-label="Clear" hidden>×</button>
+          </label>
+          <h2>
+            <span id="list-name">Sessions</span>
+            <button class="ico" id="new" aria-label="New session">
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" /></svg>
+            </button>
+          </h2>
+          <nav class="tree" id="tree">
+            <span id="here" hidden></span>
+            <div id="rows"></div>
+          </nav>
         </div>
         <div class="sec" id="specs-sec" hidden>
-          <h2>Specs</h2>
           <div class="specs" id="specs"></div>
         </div>
         <div class="sec" id="arts-sec" hidden>
@@ -36,15 +79,6 @@
         </div>
       </aside>
       <main class="main">
-        <div class="nav">
-          <div class="crumbs" id="crumbs"></div>
-          <span class="pill" id="pill"><span class="dot"></span><span id="pill-text"></span></span>
-          <button class="act" id="compact">Compact</button>
-        </div>
-        <div class="strip" id="strip" hidden>
-          <div id="strip-specs"></div>
-          <div id="strip-arts"></div>
-        </div>
         <div class="work" id="work">
           <div id="cli"><div id="cli-body"></div></div>
           <section class="viewer" id="viewer" tabindex="-1" hidden>
