@@ -96,8 +96,10 @@ the install.
 ### And the rest
 
 - **Keep sessions running.** Each one you open keeps going while you look at
-  another. A pulsing dot means Claude is working.
-- **Keep the list tidy.** Rename, archive, or delete to the Trash.
+  another. A pulsing square means Claude is working.
+- **Find an old session.** The list has the ones in use. Type in Search for any
+  other.
+- **Keep the list tidy.** Rename, or delete to the Trash.
 
 ```sh
 lemux-app ~/code/app  # another folder
@@ -116,7 +118,7 @@ Run the install line again to update. To remove it:
 Claude Code already saves every session as a transcript in `~/.claude`.
 lemux-app lists the ones that belong to your folder and runs `claude --resume`
 on the one you pick, in a terminal inside the page. It has no database. The few
-things it remembers itself, such as what you archived, are in
+things it remembers itself, such as which session holds a spec, are in
 `~/.lemux/app.json`.
 
 ## Credits

@@ -6,12 +6,11 @@
   gap: 3px;
   padding: 0 7px 0 5px;
   border: 1px solid var(--line);
-  border-radius: 999px;
   font: 500 11px/1.7 var(--body);
-  color: var(--accent);
+  color: var(--aqua);
 }
 .knot:hover {
-  border-color: var(--accent);
+  border-color: var(--aqua);
 }
 .knot .di {
   display: inline-flex;
@@ -31,7 +30,7 @@
   overflow-wrap: anywhere;
 }
 .mergenote.bad {
-  color: var(--bad);
+  color: var(--peach);
 }
 .mergenote span {
   flex: 1;
@@ -49,7 +48,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: var(--panel);
+  background: var(--ground);
   color: var(--ink-2);
 }
 .merging[hidden],

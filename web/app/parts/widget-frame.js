@@ -6,14 +6,12 @@ const POLICY =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 
 const LOOK = `
-:root{color-scheme:light dark;--bg:#f3f5f7;--panel:#fff;--line:#dde3e8;--ink:#16202a;--ink-2:#5b6b7a;--accent:#0e6f6b;--accent-soft:#e0f0ee;--ok:#2e8b57;--warn:#c98a12;--bad:#c4433a}
-@media (prefers-color-scheme:dark){:root{--bg:#11161b;--panel:#171e25;--line:#2a343e;--ink:#e6ebf0;--ink-2:#94a3b3;--accent:#5fc9c2;--accent-soft:#163a38;--ok:#5fbf86;--warn:#e0a94a;--bad:#e5796f}}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--panel)}
 html{overflow:hidden} /* the frame is as tall as it is; the card scrolls */
-body{padding:4px 12px 12px;color:var(--ink);font:13px/1.45 'IBM Plex Sans',-apple-system,'Segoe UI',sans-serif;overflow-wrap:anywhere}
+body{padding:4px 12px 12px;color:var(--ink);font:13px/1.45 Barlow,-apple-system,'Segoe UI',sans-serif;overflow-wrap:anywhere}
 svg{display:block;max-width:100%}
-svg text{fill:var(--ink-2);font:500 13px 'IBM Plex Sans',-apple-system,sans-serif}
+svg text{fill:var(--ink-2);font:500 13px Barlow,-apple-system,sans-serif}
 input[type=range]{width:100%;accent-color:var(--accent)}
 button,select,input{font:inherit}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}`;
@@ -104,8 +102,27 @@ const inScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
 // a formula's text must not be able to end the script it is in
 const code = (text) => text.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
 
-export function frameDoc({ html, sets, numbers, formulas }) {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><style>${LOOK}</style><script>(${runtime})(${inScript(numbers)},${inScript(Object.keys(sets))})</script><script>${code(formulas)}</script></head><body>${html}</body></html>`;
+// The names a widget's own CSS uses, and the page's token each stands for: a frame inherits nothing.
+const NAMES = {
+  bg: 'ground',
+  panel: 'raised',
+  line: 'line',
+  ink: 'ink',
+  'ink-2': 'ink-2',
+  accent: 'aqua',
+  'accent-soft': 'here',
+  ok: 'aqua',
+  warn: 'sun',
+  bad: 'peach',
+};
+const tokens = (colour) =>
+  `:root{color-scheme:dark;${Object.entries(NAMES)
+    .map(([name, token]) => `--${name}:${colour(token)}`)
+    .join(';')}}`;
+
+// colour: gives the value of one of the page's tokens
+export function frameDoc({ html, sets, numbers, formulas, colour = () => 'initial' }) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><style>${tokens(colour)}${LOOK}</style><script>(${runtime})(${inScript(numbers)},${inScript(Object.keys(sets))})</script><script>${code(formulas)}</script></head><body>${html}</body></html>`;
 }
 
 // ---------- what hangs on what ----------

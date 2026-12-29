@@ -1,5 +1,6 @@
 // lemux-app — the page: the folder's sessions on the left, one of them on the right.
 import { marked } from '/vendor/marked.js';
+import { age, daysAgo, found, isListed, specTitle } from '/parts/listed.js';
 
 const $ = (s) => document.querySelector(s);
 function h(tag, props = {}, ...kids) {
@@ -66,9 +67,19 @@ const st = {
   branches: [],
   branch: localStorage.getItem('lemux-app:branch') || '', // the one the list is showing
 };
-let showOld = false;
+// ---------- colours and motion ----------
+// Every colour is a token in style.css; what is drawn outside CSS asks for it by name.
+const colour = (name) =>
+  getComputedStyle(document.documentElement)
+    .getPropertyValue('--' + name)
+    .trim();
+const noMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const CURVE = 'cubic-bezier(0.32, 0.72, 0, 1)'; // --move in style.css
+const comeUp = (el) =>
+  !noMotion.matches &&
+  el.animate([{ opacity: 0, transform: 'translateY(8px)' }, {}], { duration: 360, easing: CURVE });
+
 const byId = (id) => st.sessions.find((s) => s.id === id);
-const folder = () => st.dir.split('/').pop() || st.dir;
 const STATES = {
   busy: 'working',
   open: 'open',
@@ -94,7 +105,7 @@ const dotOf = (s) => (s.state !== 'idle' ? s.state : s.live ? 'open' : 'idle');
 const stateOf = (name) => ['busy', 'open'].find((k) => onBranch(name).some((s) => dotOf(s) === k)) || 'idle';
 const done = (b) => b.merged || b.gone;
 function ago(t) {
-  const d = Math.round((midnight(Date.now()) - midnight(t)) / 864e5);
+  const d = daysAgo(t);
   return d < 1 ? 'today' : d < 2 ? 'yesterday' : `${d} days ago`;
 }
 function summary(b) {
@@ -115,7 +126,6 @@ function go(name) {
 // the row someone was just sent to
 function flash(id) {
   const row = document.querySelector(`#tree [data-id="${id}"]`);
-  row?.closest('details')?.setAttribute('open', '');
   row?.classList.add('flash');
   row?.scrollIntoView({ block: 'nearest' });
 }
@@ -569,12 +579,13 @@ function renderShop() {
   if (carried) return; // redrawn once it is dropped
   const { groups, specs } = st.shop;
   $('#specs-sec').hidden = !specs.length;
-  draw($('#specs'), [groups, specs.map((s) => [s, s.holder && nameOf(s.holder)])], () =>
+  draw($('#specs'), [groups, specs.map((s) => [s, !!byId(s.holder)])], () =>
     groups.map((g) => {
       const mine = specs.filter((s) => s.group === g.key);
       const d = h(
         'details',
-        { className: 'sgroup' },
+        // one with nothing in it shows only while a spec is dragged, to be dropped on
+        { className: 'sgroup' + (mine.length ? '' : ' none') },
         h('summary', {}, g.name, h('span', { textContent: mine.length })),
         mine.map(specRow)
       );
@@ -583,70 +594,46 @@ function renderShop() {
       return folds(d, key, opened[key] ?? ['wip', 'doing'].includes(g.key));
     })
   );
-  const held = specs.filter((s) => s.holder === st.cur);
-  const read = specs.filter((s) => s.readers.includes(st.cur));
-  $('#strip-specs').hidden = !specs.length;
-  const code = st.shop.code?.[st.cur];
-  const coded = st.shop.coded?.[st.cur] ?? [];
-  draw($('#strip-specs'), [st.cur, held, read, code, coded], () => [
-    h('span', { className: 'lab', textContent: 'Specs' }),
-    ...held.map((s) => specChip(s, percent(s))),
-    ...read.map((s) => specChip(s, h('i', { textContent: 'read' }))),
-    !held.length && !read.length && h('span', { className: 'lab', textContent: 'none' }),
-    // code follows the spec: open while this session builds a spec that is In progress, or while
-    // it has an override open for a change outside one
-    h('span', { className: 'lab', textContent: 'Code' }),
-    h('span', {
-      className: 'schip code ' + (code ? 'open' : 'shut'),
-      textContent: !code
-        ? 'locked'
-        : code.spec
-          ? `open · ${code.branch || 'main checkout'}`
-          : 'open · override',
-      title: [
-        !code
-          ? 'This session cannot change the project’s files: it holds no spec that is In progress.'
-          : code.spec
-            ? `It builds ${code.spec}, and can change files on that spec’s branch.`
-            : `It opened code on ${code.branch || 'the main checkout'} for this turn, for a change outside a spec: ${code.why}`,
-        ...(coded.length ? ['', 'Its last overrides:'] : []),
-        ...coded.map((o) => `${new Date(o.at).toLocaleString()} · ${o.branch || 'main checkout'} · ${o.why}`),
-      ].join('\n'),
-    }),
-  ]);
   renderViewer();
+  rowBars();
   lightHeld();
   window.lemux?.emit('shop'); // not there yet the first time: each part draws itself as it loads
+  placeHere(); // a part may have added a line under a row
 }
-const specRow = (s) =>
-  carrySpec(
+// A spec's row says its name and how far along it is, and no more: what is wrong with it is in the
+// opened spec, and the session that has it is lit when it is the open one.
+const specRow = (s) => {
+  const mine = byId(s.holder);
+  return carrySpec(
     h(
       'div',
-      { className: 'spec', onclick: () => openSpec(s.name) },
-      h('span', { className: 'name', textContent: s.name, title: s.name }),
-      percent(s),
-      // under the name: the session that has it, if one does, and how far along it is
-      h(
-        'span',
-        { className: 'under' },
-        s.holder && h('span', { className: 'who', textContent: nameOf(s.holder) }),
-        progress(s)
-      ),
-      h('span', { className: 'marks' }, marksOf(s))
+      {
+        className: 'spec',
+        title: s.name + (mine ? `\n${mine.title}` : ''),
+        // it goes to its session; once there, and for one that has none, it opens to be read
+        onclick: () => (mine && mine.id !== st.cur ? void open(mine.id) : void openSpec(s.name)),
+      },
+      h('span', { className: 'name', textContent: specTitle(s.name) }),
+      s.group !== 'done' && [percent(s), progress(s)]
     ),
     s
   );
-const specChip = (s, more) =>
-  carrySpec(
-    h(
-      'button',
-      { className: 'schip', title: s.name, onclick: () => openSpec(s.name) },
-      docIcon(),
-      h('span', { className: 'name', textContent: s.name }),
-      more
-    ),
-    s
-  );
+};
+// under the name of a session that is building a spec: how far along that is
+function rowBars() {
+  for (const row of document.querySelectorAll('#rows .row[data-id]')) {
+    const s = st.shop.specs.find((x) => x.group === 'doing' && x.holder === row.dataset.id);
+    const [now, was] = [s && sofar(s), row.querySelector('.bar')];
+    if (was?.dataset.at === String(now)) continue;
+    was?.remove();
+    if (now == null) continue;
+    const bar = progress(s);
+    bar.dataset.at = now;
+    bar.title = `${specTitle(s.name)} · ${now}%`;
+    row.append(bar);
+  }
+  placeHere();
+}
 
 // Pointing at a spec lights the session that holds it, and at an artifact the sessions that own
 // it; pointing at a session, the specs it holds and the artifacts it owns.
@@ -660,6 +647,9 @@ function lightHeld() {
     r.classList.toggle('rel', !!pointed.session && ownersOf(r.dataset.art).includes(pointed.session));
   for (const r of document.querySelectorAll('#specs .spec'))
     r.classList.toggle('rel', !!pointed.session && specBy(r.dataset.spec)?.holder === pointed.session);
+  // the open session's own, in the colour of its row
+  for (const r of document.querySelectorAll('#specs .spec'))
+    r.classList.toggle('on', !!st.cur && specBy(r.dataset.spec)?.holder === st.cur);
 }
 $('.side').addEventListener('mouseover', (e) => {
   const [spec, session, art] = [
@@ -676,13 +666,12 @@ $('.side').addEventListener('mouseleave', () => {
   lightHeld();
 });
 
-// The viewer lies over the working area. What is under it keeps its size and runs on, and takes
-// no keys meanwhile.
+// The viewer slides in beside the terminal, which runs on and can be typed in.
 const viewer = $('#viewer');
 let viewing = ''; // the spec's name
 let written = ''; // its markdown, as last read
 let past = []; // its history: every move, override and rename
-const under = (on) => ($('#cli').inert = on);
+const under = (on) => ($('#cli').inert = on); // something lies over the terminal (parts/merge.js)
 const openSpec = guard(async (name) => {
   viewing = name;
   const s = await api('/api/workshop/spec?name=' + encodeURIComponent(name)).catch((e) => {
@@ -694,7 +683,6 @@ const openSpec = guard(async (name) => {
   past = s.history ?? [];
   hideBar();
   viewer.hidden = false;
-  under(true);
   renderViewer();
   $('#viewer-body').scrollTop = 0;
   viewer.focus();
@@ -703,7 +691,6 @@ function closeSpec() {
   viewing = '';
   if (viewer.hidden) return;
   viewer.hidden = true;
-  under(false);
   cli?.x?.focus();
 }
 // its holder may be writing it while it is open
@@ -775,7 +762,7 @@ function renderViewer() {
       'div',
       { className: 'vhead' },
       docIcon(),
-      h('b', { title: s.file }, h('span', { textContent: g.folder + '/' }), s.name),
+      h('b', { title: s.file, textContent: s.name }),
       progress(s),
       percent(s),
       h('button', { className: 'act', textContent: 'Rename', onclick: () => renameSpec(s) }),
@@ -858,6 +845,8 @@ function lift(e, el, thing) {
   pointed = {};
   lightHeld();
   el.classList.add('lifted');
+  // after the drag has begun: a list that changes under it now would end it
+  setTimeout(() => document.body.classList.toggle('carrying', carried === thing));
   for (const x of document.querySelectorAll(thing.places)) x.classList.toggle('can', goes(thing.onto(x)));
 }
 // a place may take it only to say why not (`no`)
@@ -934,6 +923,7 @@ document.addEventListener('dragend', () => carried && putDown());
 function putDown() {
   aim(null);
   carried = null;
+  document.body.classList.remove('carrying');
   ghost.hidden = true;
   for (const x of document.querySelectorAll('.can, .lifted')) x.classList.remove('can', 'lifted');
   renderList();
@@ -993,7 +983,11 @@ const card = (question, more, yes, answer) =>
       {},
       // the second click of a double click is not an answer to the question that came up under it
       h('button', { className: 'act', textContent: 'Cancel', onclick: (e) => e.detail < 2 && answer(false) }),
-      h('button', { className: 'send', textContent: yes, onclick: (e) => e.detail < 2 && answer(true) })
+      h('button', {
+        className: 'send' + (yes === 'Compact' ? ' compact' : ''),
+        textContent: yes,
+        onclick: (e) => e.detail < 2 && answer(true),
+      })
     )
   );
 // one the person's own gesture raised: nothing else until it is answered
@@ -1048,20 +1042,7 @@ document.addEventListener(
 );
 
 // ---------- drawing ----------
-// groups by local calendar day, so "Yesterday" means yesterday, not 24-48h ago
-const GROUPS = [
-  ['Today', 0],
-  ['Yesterday', 1],
-  ['Last 3 days', 3],
-  ['Last week', 7],
-  ['Last month', 30],
-  ['Older', Infinity],
-];
-const OPEN_BY_DEFAULT = { Today: 1, Yesterday: 1 };
 const GROUPS_KEY = 'lemux-app:groups';
-const midnight = (t) => new Date(t).setHours(0, 0, 0, 0);
-const dayGroup = (t) =>
-  GROUPS.find(([, max]) => Math.round((midnight(Date.now()) - midnight(t)) / 864e5) <= max)[0];
 let opened = {};
 try {
   opened = JSON.parse(localStorage.getItem(GROUPS_KEY)) || {};
@@ -1109,13 +1090,53 @@ function unpick() {
   showPicks();
 }
 
+// ---------- the list ----------
+// Sessions in use. Older ones are found with Search, and one opened from there is back at the top.
+const back = new Map(); // brought back by Search: when, by session
+const shows = (s) => isListed(s, { cur: st.cur, back });
+const find = $('#find');
+let drawnFor = ''; // what was typed when the results were last drawn: only new ones come in moving
+find.oninput = () => renderList();
+find.onkeydown = (e) => {
+  if (e.key === 'Escape') unfind();
+  if (e.key === 'Enter' && !e.isComposing) document.querySelector('#rows .row')?.click();
+};
+function unfind() {
+  if (!find.value) return;
+  find.value = '';
+  renderList();
+}
+$('#find-x').onclick = () => (unfind(), find.focus());
+function bringBack(s) {
+  back.set(s.id, Date.now());
+  find.value = '';
+  find.blur();
+  renderList();
+}
+
+// The highlight of the open session is one thing behind the rows, so that it slides from one to
+// the next. It slides when another session is opened, and otherwise just stays with its row.
+const pill = $('#here');
+let hereOf = '';
+let hereAt = '';
+function placeHere() {
+  const row = document.querySelector('#rows .row.cur');
+  const at = row ? `${row.offsetTop} ${row.offsetHeight}` : '';
+  const slides = !!row && !!hereAt && hereOf !== st.cur;
+  if (at === hereAt && !slides) return;
+  pill.classList.toggle('slides', slides);
+  if (row) pill.style.cssText = `transform: translateY(${row.offsetTop}px); height: ${row.offsetHeight}px`;
+  pill.hidden = !row;
+  [hereOf, hereAt] = [st.cur, at];
+}
+
 function renderList() {
   // a name being typed in a row is not redrawn from under the person
   if (document.activeElement?.matches?.('#tree input')) return;
   if (carried) return; // nor are the rows a spec is being dragged over; they are redrawn after
+  const typed = find.value.trim();
   const here = (s) => s.branch === st.branch;
-  const live = st.sessions.filter((s) => !s.archived && here(s));
-  const old = st.sessions.filter((s) => s.archived && here(s));
+  const live = st.sessions.filter((s) => here(s) && shows(s));
   const shown = new Set(live.map((s) => s.id));
   // any row of a session, on this branch or gone to another, can be dragged onto the conversation;
   // shift+click picks a run of rows and cmd/ctrl+click one more, and picked rows are dragged together
@@ -1144,8 +1165,8 @@ function renderList() {
     const el = h(
       'div',
       {
-        className: `row${s.id === st.cur ? ' cur' : ''}${s.archived ? ' old' : ''}`,
-        onclick: () => open(s.id),
+        className: `row${s.id === st.cur ? ' cur' : ''}`,
+        onclick: () => (typed && bringBack(s), open(s.id)),
       },
       h('span', {
         // busy: cc is working. open: its CLI is up here, and quiet.
@@ -1153,10 +1174,12 @@ function renderList() {
         title: s.state !== 'idle' ? STATES[s.state] : s.live ? 'open here, not working' : '',
       }),
       h('span', { className: 'name', textContent: s.title, title: s.title }),
+      typed && h('span', { className: 'age', textContent: age(s.mtime) }),
       h('button', {
         className: 'more',
         textContent: '⋯',
-        title: 'Rename, side quest, compact, archive, delete',
+        title: 'Rename, compact, delete',
+        ariaLabel: 'Session menu',
         onclick: (e) => sessionMenu(s, e),
       })
     );
@@ -1198,81 +1221,50 @@ function renderList() {
     const kids = kidsOf(s);
     return h('div', {}, row(s), kids.length > 0 && h('div', { className: 'kids' }, kids.map(nest)));
   };
-  // a tree sits by its newest session; inside a group, newest tree first
-  const newest = (s) => Math.max(s.mtime, ...kidsOf(s).map(newest));
-  const size = (s) => (here(s) ? 1 : 0) + kidsOf(s).reduce((n, k) => n + size(k), 0);
-  const byGroup = new Map();
-  const roots = [...live.filter((s) => !shown.has(s.parent)), ...movedFrom(st.branch)];
-  for (const s of roots.sort((a, b) => newest(b) - newest(a))) {
-    const g = dayGroup(newest(s));
-    byGroup.set(g, [...(byGroup.get(g) || []), s]);
-  }
-  const group = ([label]) => {
-    const trees = byGroup.get(label);
-    const d = h(
-      'details',
-      { className: 'group' },
-      h('summary', {}, label, h('span', { textContent: ` · ${trees.reduce((n, s) => n + size(s), 0)}` })),
-      trees.map(nest)
-    );
-    // the open session's row is never hidden; that forced open is not the person's choice
-    return folds(d, label, (opened[label] ?? label in OPEN_BY_DEFAULT) || !!d.querySelector('.row.cur'));
+  // a tree sits by its newest session, newest tree first
+  const newest = (s) => Math.max(s.mtime, back.get(s.id) ?? 0, ...kidsOf(s).map(newest));
+  const roots = [
+    ...live.filter((s) => !shown.has(s.parent)),
+    ...movedFrom(st.branch).filter((s) => shows(s) && !shown.has(s.parent)),
+  ];
+  const results = () => {
+    const all = found(st.sessions, typed).map(row);
+    if (typed !== drawnFor)
+      all.forEach((r, n) => {
+        r.classList.add('came');
+        r.style.animationDelay = `${Math.min(n, 12) * 40}ms`; // one after another
+      });
+    return all.length ? all : [h('p', { className: 'empty', textContent: 'No session matches.' })];
   };
   // the way back for a session that came here from another branch
   const came = live.findLast((s) => s.from);
-  $('#tree').replaceChildren(
-    ...(came
-      ? [
-          h('button', {
-            className: 'bfrom',
-            textContent: `← started on ${came.from}`,
-            title: `“${came.title}” started on ${came.from}`,
-            onclick: () => (go(came.from), flash(came.id)),
-          }),
-        ]
-      : []),
-    ...GROUPS.filter(([label]) => byGroup.has(label)).map(group),
-    ...(showOld ? old.map(row) : [])
-  );
+  const list = () => [
+    came &&
+      h('button', {
+        className: 'bfrom',
+        textContent: `← started on ${came.from}`,
+        title: `“${came.title}” started on ${came.from}`,
+        onclick: () => (go(came.from), flash(came.id)),
+      }),
+    ...roots.sort((a, b) => newest(b) - newest(a)).map(nest),
+  ];
+  $('#rows').replaceChildren(...(typed ? results() : list()).filter(Boolean));
+  drawnFor = typed;
+  $('#list-name').textContent = typed ? 'Results' : 'Sessions';
+  $('#find-x').hidden = !find.value;
   lightHeld();
   window.lemux?.emit('list');
-  $('#arch-toggle').textContent = old.length ? `${showOld ? '▾' : '▸'} archived · ${old.length}` : '';
+  rowBars();
 }
 
 function renderHead() {
   const s = byId(st.cur);
-  const parent = byId(s?.parent || st.fork);
-  const state = s?.state ?? 'idle';
   const git = hasBranches();
-  const on = s?.branch ?? st.branch;
-  $('#project').textContent = folder();
-  $('#project').title = st.dir;
-  $('#project').hidden = git;
-  $('#bwrap').hidden = $('#bsum').hidden = !git;
-  $('#bsw').replaceChildren(
-    h('span', { className: 'dot ' + stateOf(st.branch) }),
-    h('span', { className: 'pj', textContent: folder() }),
-    h('span', { className: 'bn' }, icon(), ' ' + st.branch),
-    h('span', { className: 'car', textContent: '▾' })
-  );
-  $('#bsum').textContent = summary(st.branches.find((b) => b.name === st.branch) || def());
-  $('#new').title = git ? `A new session on ${st.branch}` : '';
-  $('#crumbs').replaceChildren(
-    folder(),
-    ...(git ? [' › ', h('a', { onclick: () => go(on) }, icon(), ' ' + on)] : []),
-    ...(parent ? [' › ', h('a', { textContent: parent.title, onclick: () => open(parent.id) })] : []),
-    ' › ',
-    h('span', {
-      className: 'here',
-      textContent: s?.title || (st.fork ? 'new side quest' : 'new session'),
-      title: s ? 'click to rename' : '',
-      onclick: () => s && rename(s),
-    })
-  );
-  const shown = state !== 'idle' ? state : s?.live || cli?.id === st.cur ? 'open' : 'idle';
-  $('#pill').className = 'pill ' + shown;
-  $('#pill-text').textContent = STATES[shown];
-  $('#compact').hidden = !s;
+  $('.brand').title = st.dir;
+  $('#bwrap').hidden = !git;
+  const branch = st.branches.find((b) => b.name === st.branch) || def();
+  $('#bsw').title = `On ${st.branch}: ${summary(branch)}. Switch branch`;
+  $('#new').title = git ? `A new session on ${st.branch}` : 'New session';
   document.title = `${s?.title || 'new session'} · lemux`;
   window.lemux?.emit('head');
 }
@@ -1354,7 +1346,7 @@ function open(id, fork = '') {
   void loadArts(id);
   return showCli(id);
 }
-const fresh = (fork = '') => void open(crypto.randomUUID(), fork);
+const fresh = () => void open(crypto.randomUUID());
 
 const act = guard(async (path, body) => {
   await api(path, body);
@@ -1388,14 +1380,22 @@ async function connect(el, params, onClose, onPick) {
   const [{ Terminal }, { FitAddon }] = await Promise.all([
     import('/vendor/xterm.mjs'),
     import('/vendor/addon-fit.mjs'),
+    // it measures its letters once, so they must be there
+    ...['400', '700'].map((w) => document.fonts.load(`${w} 13px "IBM Plex Mono"`, 'a─').catch(() => {})),
   ]);
   const x = new Terminal({
-    fontFamily: 'ui-monospace, Menlo, monospace',
+    fontFamily: '"IBM Plex Mono", ui-monospace, Menlo, monospace',
     fontSize: 13,
-    cursorBlink: true,
+    cursorBlink: !noMotion.matches,
     scrollback: 5000,
     allowProposedApi: true, // for the lit highlights
-    theme: { background: '#0d1117', foreground: '#e6edf3' },
+    theme: {
+      background: colour('ground'),
+      foreground: colour('ink'),
+      cursor: colour('peach'),
+      cursorAccent: colour('ground'),
+      selectionBackground: colour('here'),
+    },
   });
   const fit = new FitAddon();
   x.loadAddon(fit);
@@ -1503,6 +1503,7 @@ async function showCli(id) {
   const mine = (cli = { id, marks: [] });
   old?.close();
   $('#cli-body').replaceChildren();
+  comeUp($('#cli-body'));
   const gone = () => {
     void loadList();
     if (cli !== mine) return;
@@ -1586,7 +1587,7 @@ function lightCli() {
   };
   for (const [to, arrow] of spots()) {
     const m = wordsRe(to.excerpt).exec(text);
-    const look = { backgroundColor: '#5a4710', foregroundColor: '#ffd978' };
+    const look = { backgroundColor: colour('sun'), foregroundColor: colour('ground') };
     if (m)
       light(
         m,
@@ -1603,8 +1604,8 @@ function lightCli() {
   for (const to of window.lemux?.chatLinks?.() ?? [])
     for (const m of text.matchAll(wordsRe(to.text, 'g'))) {
       const look = to.dim
-        ? { backgroundColor: '#1c232b', foregroundColor: '#94a3b3' }
-        : { backgroundColor: '#163a38', foregroundColor: '#5fc9c2' };
+        ? { backgroundColor: colour('raised'), foregroundColor: colour('ink-2') }
+        : { backgroundColor: colour('here'), foregroundColor: colour('aqua') };
       light(
         m,
         look,
@@ -1677,7 +1678,6 @@ function sure(btn, question, yes) {
 function rename(s) {
   const name = document.querySelector(`.row[data-id="${s.id}"] .name`);
   if (!name) return;
-  name.closest('details')?.setAttribute('open', ''); // a collapsed group would hide the box
   const box = h('input', { value: s.title, onclick: (e) => e.stopPropagation() });
   box.onkeydown = (e) => {
     if (e.key === 'Escape') box.value = s.title;
@@ -1694,8 +1694,9 @@ function rename(s) {
 
 // One menu for everything that drops down. An item that returns 'stay' keeps it open;
 // one that is an element already is shown as it is.
-function menu(anchor, items) {
+function menu(anchor, items, look = '') {
   const m = $('#menu');
+  m.className = 'menu ' + look;
   m.replaceChildren(
     ...items.map((item) => {
       if (item instanceof Node) return item;
@@ -1716,7 +1717,9 @@ function menu(anchor, items) {
   m.hidden = !items.length;
   const r = anchor.getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
-  m.style.top = (r.top > innerHeight / 2 ? r.top - m.offsetHeight - 4 : r.bottom + 4) + 'px';
+  const up = r.top > innerHeight / 2;
+  m.style.top = (up ? r.top - m.offsetHeight - 4 : r.bottom + 4) + 'px';
+  m.style.transformOrigin = `${up ? 'bottom' : 'top'} left`; // it grows from the corner it hangs by
 }
 document.addEventListener('click', () => ($('#menu').hidden = true));
 
@@ -1728,15 +1731,8 @@ function sessionMenu(s, e) {
   // the specs it holds are left with no session: named before the person says yes
   const holds = (st.shop.specs ?? []).filter((x) => x.holder === s.id).map((x) => x.name);
   const trash = quests ? `Trash it and its ${plural(quests, 'side quest')}?` : 'Move to Trash?';
-  menu(e.currentTarget, [
+  const items = [
     ['Rename', () => rename(s)],
-    [
-      'Side quest',
-      () => {
-        st.start = { name: `${s.title} · side quest`.slice(0, 60) };
-        fresh(s.id);
-      },
-    ],
     ...(s.live
       ? [
           [
@@ -1746,7 +1742,6 @@ function sessionMenu(s, e) {
         ]
       : []),
     ['Compact', () => askCompact(s.id)],
-    [s.archived ? 'Unarchive' : 'Archive', () => void act('/api/archive', { ids: [s.id], on: !s.archived })],
     [
       'Delete',
       (btn) =>
@@ -1757,7 +1752,8 @@ function sessionMenu(s, e) {
         }),
       'danger',
     ],
-  ]);
+  ];
+  menu(e.currentTarget, items, 'hard');
 }
 
 $('#new').onclick = () => fresh();
@@ -1770,40 +1766,12 @@ function askCompact(id) {
     () => void compact(id)
   );
 }
-$('#compact').onclick = () => askCompact(st.cur);
 $('#term-x').onclick = () => closeTerminal();
-$('#arch-toggle').onclick = () => {
-  showOld = !showOld;
-  renderList();
-};
-$('#arch-older').onclick = (e) => {
-  e.stopPropagation();
-  menu(
-    e.currentTarget,
-    [
-      ['a day', 1],
-      ['a week', 7],
-      ['a month', 30],
-    ].map(([label, days]) => [
-      `Older than ${label}`,
-      () => {
-        const ids = st.sessions
-          .filter(
-            (s) =>
-              !s.archived && s.branch === st.branch && s.id !== st.cur && Date.now() - s.mtime > days * 864e5
-          )
-          .map((s) => s.id);
-        void act('/api/archive', { ids, on: true }).then(() => toast(`${ids.length} archived`));
-      },
-    ])
-  );
-};
 // ---------- bringing things in ----------
 // Whatever is brought into the conversation is typed into the CLI as a short name, such as
 // [image 1] or [session: Motor]. The server gives the name, and tells cc what it stands for
 // when the message is sent.
 function insert(text) {
-  closeSpec(); // what came in is under it
   cli?.type?.(text + ' ');
 }
 // each thing: { path }, { spec: its name }, { session: its id } or { artifact: its key }
@@ -1947,6 +1915,9 @@ window.lemux = {
   moveTo,
   lightHeld,
   lightCli,
+  askCompact,
+  colour,
+  unlisted: () => st.sessions.some((s) => !shows(s)),
   foldOf: (key) => opened[key], // undefined: never folded or unfolded by the person
   keepFold,
   on: (what, fn) => (heard[what] ??= []).push(fn),

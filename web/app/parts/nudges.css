@@ -5,7 +5,7 @@
   align-items: center;
   gap: 10px;
   padding: 6px 14px;
-  background: var(--accent-soft);
+  background: var(--raised);
   border-bottom: 1px solid var(--line);
   color: var(--ink);
   font-size: 12.5px;
@@ -15,8 +15,7 @@
   width: 6px;
   height: 6px;
   border: 0;
-  border-radius: 50%;
-  background: var(--accent);
+  background: var(--aqua);
 }
 .nudge-line .says {
   flex: 1;
@@ -25,22 +24,17 @@
 .nudge-line button {
   flex: none;
   padding: 2px 9px;
-  border-radius: 6px;
   font-size: 12px;
 }
 .nudge-line .do {
-  background: var(--accent);
-  color: var(--panel);
+  background: var(--peach);
+  color: var(--ground);
   font-weight: 600;
 }
 .nudge-line .x {
-  color: var(--ink-2);
+  color: var(--aqua);
+  font-weight: 600;
 }
 .nudge-line .x:hover {
   color: var(--ink);
-}
-/* the session is long: its Compact button says so */
-#compact.nudge {
-  border-color: var(--accent);
-  color: var(--accent);
 }

@@ -130,7 +130,7 @@ function close() {
   if (view.hidden) return;
   view.hidden = true;
   view.replaceChildren();
-  if ($('#viewer').hidden) L.under(false);
+  L.under(false);
 }
 document.addEventListener('keydown', (e) => e.key === 'Escape' && $('#veil').hidden && close());
 $('#tree').addEventListener('click', (e) => e.target.closest('.row') && close());
