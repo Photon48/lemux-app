@@ -60,7 +60,7 @@
             <button id="find-x" title="Clear" aria-label="Clear" hidden>×</button>
           </label>
           <h2>
-            <span id="list-name">Sessions</span>
+            <span id="list-name">Working on</span>
             <button class="ico" id="new" aria-label="New session">
               <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" /></svg>
             </button>
@@ -92,9 +92,12 @@
     </div>
     <div class="menu" id="menu" hidden></div>
     <div class="askbar" id="askbar" hidden>
-      <input id="ask-in" placeholder="Ask cc about this…" /><button class="send" id="ask-go">
-        Side quest
-      </button>
+      <input
+        id="ask-in"
+        placeholder="Ask about this…"
+        aria-label="Ask about the highlighted words"
+        autocomplete="off"
+      /><span aria-hidden="true">↵</span>
     </div>
     <div class="modal" id="term" hidden>
       <div class="sheet term">

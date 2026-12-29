@@ -588,7 +588,9 @@ export function unlistedSessions(
 // cut off at a stop_sequence is over: it is the "No response requested." the
 // CLI fills in, without cc, when a session is opened again after a command.
 const UNFINISHED = new Set<string | null | undefined>([null, undefined, 'tool_use', 'pause_turn']);
-export function ending(text: string): { at: number; open: boolean } {
+// what the CLI stops at until the person has answered
+const ASKING = new Set(['AskUserQuestion', 'ExitPlanMode']);
+export function ending(text: string): { at: number; open: boolean; asks: boolean } {
   const lines = text.split('\n');
   let noted = false; // a hidden note came after the record being looked at
   for (let i = lines.length - 1; i >= 0 && i > lines.length - 400; i--) {
@@ -616,10 +618,15 @@ export function ending(text: string): { at: number; open: boolean } {
           : r.type === 'user' &&
             // a command that came with a note is a skill: cc was handed its text to act on
             (/<command-name>/.test(said) ? noted : !/Request interrupted by user|<local-command-/.test(said));
-      return { at: Date.parse(r.timestamp || '') || 0, open };
+      const did = Array.isArray(r.message?.content)
+        ? (r.message.content as { type?: string; name?: string }[])
+        : [];
+      const asks =
+        r.type === 'assistant' && did.some((x) => x.type === 'tool_use' && ASKING.has(x.name ?? ''));
+      return { at: Date.parse(r.timestamp || '') || 0, open, asks };
     } catch {
       /* half-written line */
     }
   }
-  return { at: 0, open: false };
+  return { at: 0, open: false, asks: false };
 }

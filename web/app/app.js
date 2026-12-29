@@ -1,7 +1,7 @@
 // lemux-app — the page: the folder's sessions on the left, one of them on the right.
 import { marked } from '/vendor/marked.js';
-import { age, daysAgo, found, isListed, specTitle } from '/parts/listed.js';
-import { selecting } from '/parts/select.js';
+import { age, byDay, daysAgo, found, isListed, specTitle } from '/parts/listed.js';
+import { findWords, selecting, wordsRe } from '/parts/select.js';
 
 const $ = (s) => document.querySelector(s);
 function h(tag, props = {}, ...kids) {
@@ -24,7 +24,8 @@ async function api(path, body, signal) {
     'x-lemux-page': localStorage.getItem('lemux-page') ?? '',
   };
   const r = await fetch(path, body && { method: 'POST', headers, body: JSON.stringify(body), signal });
-  if (r.status === 403 && body && path !== '/api/show') {
+  // what the page says by itself must not open another page
+  if (r.status === 403 && body && path !== '/api/show' && path !== '/api/workshop/looked') {
     // lemux-app was started again since this page was opened: it opens the page afresh, as the person's
     await fetch('/api/show', { method: 'POST', body: '{}' });
     throw new Error('lemux-app was restarted. It has opened this page again; carry on there.');
@@ -62,7 +63,6 @@ const st = {
   dir: '',
   sessions: [],
   cur: '',
-  fork: '',
   arts: [], // the open session's artifacts
   shop: { groups: [], specs: [], asks: [] }, // the folder's specs, and what sessions ask for
   branches: [],
@@ -394,8 +394,6 @@ async function loadArts(id = st.cur) {
   st.arts = j.artifacts;
 }
 
-const reEsc = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 const said = (t) => t.blocks.map((b) => b.text || '').join('\n\n');
 const stopped = (t) => t.role === 'user' && said(t).startsWith('[Request interrupted by user'); // the CLI's own note
 
@@ -454,8 +452,7 @@ const DOC =
 const docIcon = () => h('span', { className: 'di', innerHTML: DOC });
 const specBy = (name) => st.shop.specs.find((s) => s.name === name);
 const groupOf = (s) => st.shop.groups.find((g) => g.key === s.group) || {};
-const nameOf = (id) =>
-  byId(id)?.title || (id !== st.cur ? 'a session that is gone' : st.fork ? 'new side quest' : 'new session');
+const nameOf = (id) => byId(id)?.title || (id !== st.cur ? 'a session that is gone' : 'new session');
 const quoted = (id) => `"${nameOf(id)}"`; // in a question, as the server words them
 const canRead = (s, id) => groupOf(s).open || s.holder === id || s.readers.includes(id);
 // How far along: the app's record of it. A Draft has none, and neither has a spec that was never
@@ -682,7 +679,7 @@ const openSpec = guard(async (name) => {
   if (viewing !== name) return;
   written = s.text;
   past = s.history ?? [];
-  hideBar();
+  window.lemux?.hideBar?.();
   viewer.hidden = false;
   renderViewer();
   $('#viewer-body').scrollTop = 0;
@@ -1092,9 +1089,11 @@ function unpick() {
 }
 
 // ---------- the list ----------
-// Sessions in use. Older ones are found with Search, and one opened from there is back at the top.
-const back = new Map(); // brought back by Search: when, by session
-const shows = (s) => isListed(s, { cur: st.cur, back });
+// The sessions being worked on. The rest are under Older, by day, and Search finds every one; one
+// opened from there is back at the top.
+const back = new Map(); // brought back: when, by session
+let older = false; // Older is unfolded
+const shows = (s) => isListed(s, { cur: st.cur });
 const find = $('#find');
 let drawnFor = ''; // what was typed when the results were last drawn: only new ones come in moving
 find.oninput = () => renderList();
@@ -1163,19 +1162,23 @@ function renderList() {
     return el;
   };
   const row = (s) => {
+    // the open one is before the person: nothing in it waits for them unseen
+    const says = s.turn && s.id !== st.cur ? 'your turn' : s.state === 'busy' && !s.asks ? 'working' : '';
     const el = h(
       'div',
       {
         className: `row${s.id === st.cur ? ' cur' : ''}`,
-        onclick: () => (typed && bringBack(s), open(s.id)),
+        onclick: () => ((typed || !shows(s)) && bringBack(s), open(s.id)),
       },
       h('span', {
         // busy: cc is working. open: its CLI is up here, and quiet.
-        className: 'dot ' + dotOf(s),
+        className: 'dot ' + (says === 'your turn' ? 'turn' : dotOf(s)),
         title: s.state !== 'idle' ? STATES[s.state] : s.live ? 'open here, not working' : '',
       }),
       h('span', { className: 'name', textContent: s.title, title: s.title }),
-      typed && h('span', { className: 'age', textContent: age(s.mtime) }),
+      typed
+        ? h('span', { className: 'age', textContent: age(s.mtime) })
+        : says && h('span', { className: says === 'your turn' ? 'age turn' : 'age', textContent: says }),
       h('button', {
         className: 'more',
         textContent: '⋯',
@@ -1248,10 +1251,26 @@ function renderList() {
         onclick: () => (go(came.from), flash(came.id)),
       }),
     ...roots.sort((a, b) => newest(b) - newest(a)).map(nest),
+    ...olderRows(),
   ];
+  const olderRows = () => {
+    const days = byDay(st.sessions.filter((s) => here(s) && !shows(s)));
+    if (!days.length) return [];
+    const fold = h('button', {
+      className: `older${older ? ' on' : ''}`,
+      textContent: 'Older',
+      onclick: () => ((older = !older), renderList()),
+    });
+    fold.setAttribute('aria-expanded', older);
+    const all = days.flatMap(([day, ss]) => [
+      h('div', { className: 'day', textContent: day }),
+      ...ss.map(row),
+    ]);
+    return older ? [fold, h('div', { className: 'olds' }, all)] : [fold];
+  };
   $('#rows').replaceChildren(...(typed ? results() : list()).filter(Boolean));
   drawnFor = typed;
-  $('#list-name').textContent = typed ? 'Results' : 'Sessions';
+  $('#list-name').textContent = typed ? 'Results' : 'Working on';
   $('#find-x').hidden = !find.value;
   lightHeld();
   window.lemux?.emit('list');
@@ -1271,42 +1290,15 @@ function renderHead() {
 }
 
 // ---------- highlights ----------
-// The words a side quest started from, found again in what cc wrote, whatever
-// whitespace the lines they are drawn on put between them.
-const wordsRe = (excerpt, flags = '') =>
-  new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'), flags);
 // the side quests started from this session's words, and the words this session itself came from
 function spots() {
   const me = byId(st.cur);
   const from = st.sessions
     .filter((s) => s.parent === st.cur && s.excerpt && !s.archived)
-    .map((s) => [s, '↗ ']);
+    .map((s) => [{ ...s, ...s.around }, '↗ ']);
   if (me?.excerpt && byId(me.parent)) from.push([{ ...byId(me.parent), excerpt: me.excerpt }, '↑ ']);
   return from;
 }
-// Highlight something cc wrote and the bar offers a side quest on it.
-const bar = $('#askbar');
-let picked = ''; // the words
-function hideBar() {
-  bar.hidden = true;
-  $('#ask-in').value = '';
-  picked = '';
-}
-document.addEventListener('mousedown', (e) => bar.contains(e.target) || hideBar());
-$('#ask-in').onkeydown = (e) => {
-  if (e.key === 'Escape') hideBar();
-  if (e.key === 'Enter' && !e.isComposing) $('#ask-go').click();
-};
-$('#ask-go').onclick = () => {
-  const excerpt = picked;
-  const question = $('#ask-in').value.trim();
-  const parent = st.cur;
-  hideBar();
-  const text = `Re “${excerpt}”: ${question || 'tell me more about this.'}`;
-  // the side quest's CLI starts on the question
-  st.start = { cmd: text, excerpt, name: (question || excerpt).slice(0, 60) };
-  void open(crypto.randomUUID(), parent);
-};
 
 // ---------- doing ----------
 async function loadList() {
@@ -1321,6 +1313,8 @@ async function loadList() {
   const me = byId(st.cur);
   if (me && st.on !== undefined && me.branch !== st.on && st.branch === st.on) st.branch = me.branch;
   st.on = me?.branch ?? st.on;
+  if (me && me.mtime > (me.looked ?? 0) && document.visibilityState === 'visible' && document.hasFocus())
+    look(me.id);
   if (!kept.some((b) => b.name === st.branch)) st.branch = def().name;
   renderList();
   renderHead();
@@ -1329,7 +1323,7 @@ async function loadList() {
   void loadShop(); // or written a spec
 }
 
-function open(id, fork = '') {
+function open(id) {
   const moved = id !== st.cur;
   // Seeing a session is not going to its branch: the list moves only when it has no row for it,
   // neither its own nor the one it left behind here.
@@ -1337,8 +1331,10 @@ function open(id, fork = '') {
   st.on = s?.branch;
   if (s && s.branch !== st.branch && (s.archived || s.from !== st.branch)) go(s.branch);
   if (moved) {
+    look(st.cur); // what cc said there has been seen
+    look(id);
     closeSpec();
-    Object.assign(st, { cur: id, fork, arts: [] });
+    Object.assign(st, { cur: id, arts: [] });
     history.replaceState(null, '', '#' + id);
     renderList();
     renderHead();
@@ -1346,6 +1342,13 @@ function open(id, fork = '') {
   }
   void loadArts(id);
   return showCli(id);
+}
+// The person has the session before them: what cc said in it no longer waits for them.
+function look(id) {
+  const s = byId(id);
+  if (!s) return;
+  Object.assign(s, { looked: Date.now(), turn: s.asks });
+  void api('/api/workshop/looked', { id }).catch(() => {});
 }
 const fresh = () => void open(crypto.randomUUID());
 
@@ -1368,8 +1371,7 @@ function inputTop(x) {
   return rules.at(-2) ?? Infinity;
 }
 // put on the person's clipboard, because they pressed the keys for it
-const copyOut = (text) =>
-  void navigator.clipboard.writeText(text).catch(() => toast('Could not copy'));
+const copyOut = (text) => void navigator.clipboard.writeText(text).catch(() => toast('Could not copy'));
 // A terminal on the page, wired to one on the server.
 // onPick is given what was highlighted in it, and where.
 async function connect(el, params, onClose, onPick) {
@@ -1453,8 +1455,7 @@ async function connect(el, params, onClose, onPick) {
 let cli = null;
 async function showCli(id) {
   if (cli?.id === id) return cli.x?.focus();
-  const [old, start] = [cli, st.start || {}];
-  st.start = null;
+  const old = cli;
   const mine = (cli = { id, marks: [] });
   old?.close();
   $('#cli-body').replaceChildren();
@@ -1474,24 +1475,21 @@ async function showCli(id) {
   };
   Object.assign(
     mine,
-    await connect($('#cli-body'), { id, fork: st.fork, branch: st.branch, ...start }, gone, offer)
+    await connect($('#cli-body'), { id, branch: st.branch }, gone, (...a) => window.lemux?.offer?.(...a))
   );
   if (cli !== mine) return mine.close(); // the person moved on while it was starting
   mine.x.onWriteParsed(() => {
-    clearTimeout(mine.quiet);
-    mine.quiet = setTimeout(lightCli, 600);
+    // while cc is at work it is never quiet
+    mine.soon ??= setTimeout(() => ((mine.soon = null), lightCli()), 200);
   });
   setTimeout(loadList, 1500);
 }
 
-// The words side quests started from, lit in the terminal. The CLI redraws
-// its screen as it pleases, so they are looked for again each time it goes quiet.
+// The words that were asked about, lit in the terminal. The CLI redraws its screen as it pleases,
+// so they are looked for again after it has, and drawn again if they are somewhere else.
 function lightCli() {
-  for (const old of document.querySelectorAll('#cli-body > .cli-pill, #cli-body .chat-link')) old.remove();
   const screen = $('#cli-body .xterm-screen');
   if (!cli?.x || !screen) return;
-  for (const d of cli.marks) d.dispose();
-  cli.marks = [];
   const x = cli.x;
   const buf = x.buffer.active;
   const lines = [];
@@ -1500,90 +1498,95 @@ function lightCli() {
     lines.push([y, text.length]);
     text += buf.getLine(y).translateToString(true) + '\n';
   }
-  const mark = (y, at, width, more) => {
-    const marker = x.registerMarker(y - buf.baseY - buf.cursorY);
-    const d = marker && x.registerDecoration({ marker, x: at, width, ...more });
-    cli.marks.push(...[marker, d].filter(Boolean));
-    return d;
-  };
-  // `look`: how the words are lit. `run`: a click on them does it too
-  const light = (m, look, className, title, run, onWords, ...kids) => {
-    let first = -1;
-    lines.forEach(([y, at], n) => {
+  // on which lines the words are, and from where to where
+  const onLines = ({ index, length }) =>
+    lines.flatMap(([y, at], n) => {
       const stop = (lines[n + 1]?.[1] ?? text.length) - 1;
-      let a = Math.max(m.index, at);
-      const b = Math.min(m.index + m[0].length, stop);
+      let a = Math.max(index, at);
+      const b = Math.min(index + length, stop);
       while (a < b && text[a] === ' ') a++; // not the indent of a wrapped line
-      if (a >= b) return;
-      mark(y, a - at, b - a, look);
-      if (first < 0) first = y;
+      return a < b ? [{ y, a: a - at, b: b - at, words: text.slice(a, b) }] : [];
+    });
+  const sun = { backgroundColor: colour('sun'), foregroundColor: colour('ground') };
+  // each: its words, how they are lit, and what is done with them
+  const all = [];
+  const light = (m, more) => m && all.push({ at: onLines(m), ...more });
+  for (const a of window.lemux?.asides?.() ?? []) light(findWords(text, a), { look: sun, aside: a.id });
+  for (const [to, arrow] of spots())
+    light(findWords(text, to), {
+      ...{ look: sun, title: to.title, run: () => open(to.id) },
+      kids: () => [arrow.trim(), h('span', { textContent: ' ' + to.title })],
+    });
+  // the names of widgets, each a way to it
+  for (const to of window.lemux?.chatLinks?.() ?? [])
+    for (const m of text.matchAll(wordsRe(to.text, 'g')))
+      light(
+        { index: m.index, length: m[0].length },
+        {
+          look: to.dim
+            ? { backgroundColor: colour('raised'), foregroundColor: colour('ink-2') }
+            : { backgroundColor: colour('here'), foregroundColor: colour('aqua') },
+          ...{ className: `wpill${to.dim ? ' dim' : ''}`, title: to.title, run: to.run, onWords: true },
+          kids: () => ['◧', h('span', { textContent: ' ' + to.title })],
+        }
+      );
+
+  const now = JSON.stringify([
+    [buf.type, buf.viewportY, x.cols, x.rows],
+    all.map((l) => [l.at, l.look, l.aside, l.title]),
+  ]);
+  const still = cli.marks.every((m) => !m.marker.isDisposed && m.marker.line === m.y);
+  if (now === cli.lit && still) return;
+  cli.lit = now;
+  for (const old of document.querySelectorAll('#cli-body > .cli-pill, #cli-body .chat-link')) old.remove();
+  for (const { d, marker } of cli.marks) for (const old of [d, marker]) old?.dispose();
+  cli.marks = [];
+  cli.asides = [];
+  for (const { at, look, aside, className = '', title, run, onWords, kids } of all) {
+    for (const { y, a, b, words } of at) {
+      const marker = x.registerMarker(y - buf.baseY - buf.cursorY);
+      if (marker)
+        cli.marks.push({ y, marker, d: x.registerDecoration({ marker, x: a, width: b - a, ...look }) });
       const row = y - buf.viewportY;
-      if (!onWords || row < 0 || row >= x.rows) return;
+      if (row < 0 || row >= x.rows) continue;
+      if (aside) cli.asides.push({ id: aside, row, a, b });
+      if (!onWords) continue;
       // a place to click, over the words; if the CLI has drawn something else there since, it does nothing
-      const words = text.slice(a, b);
-      const there = () => onScreen(x)[row]?.slice(a - at, b - at) === words;
+      const there = () => onScreen(x)[row]?.slice(a, b) === words;
       const spot = h('span', { className: 'chat-link', title, onclick: () => there() && run() });
       spot.onmousedown = (e) => there() && e.stopPropagation(); // the CLI is not clicked as well
       Object.assign(spot.style, {
-        left: `${((a - at) * 100) / x.cols}%`,
+        left: `${(a * 100) / x.cols}%`,
         top: `${(row * 100) / x.rows}%`,
         width: `${((b - a) * 100) / x.cols}%`,
         height: `${100 / x.rows}%`,
       });
       screen.append(spot);
-    });
+    }
     // The way into the side quest (or back) sits in the margin beside the line the
     // words start on, so it never covers what the CLI wrote; it opens out on hover.
-    const row = first - buf.viewportY;
-    if (row < 0 || row >= x.rows) return;
-    const pill = h('button', { className: 'sq cli-pill ' + className, title, onclick: run }, kids);
+    const row = at.length ? at[0].y - buf.viewportY : -1;
+    if (!kids || row < 0 || row >= x.rows) continue;
+    const pill = h('button', { className: 'sq cli-pill ' + className, title, onclick: run }, kids());
     pill.style.top = screen.offsetTop + (row * screen.clientHeight) / x.rows + 'px';
     $('#cli-body').append(pill);
-  };
-  for (const [to, arrow] of spots()) {
-    const m = wordsRe(to.excerpt).exec(text);
-    const look = { backgroundColor: colour('sun'), foregroundColor: colour('ground') };
-    if (m)
-      light(
-        m,
-        look,
-        '',
-        to.title,
-        () => open(to.id),
-        false,
-        arrow.trim(),
-        h('span', { textContent: ' ' + to.title })
-      );
   }
-  // the names of widgets, each a way to it
-  for (const to of window.lemux?.chatLinks?.() ?? [])
-    for (const m of text.matchAll(wordsRe(to.text, 'g'))) {
-      const look = to.dim
-        ? { backgroundColor: colour('raised'), foregroundColor: colour('ink-2') }
-        : { backgroundColor: colour('here'), foregroundColor: colour('aqua') };
-      light(
-        m,
-        look,
-        `wpill${to.dim ? ' dim' : ''}`,
-        to.title,
-        to.run,
-        true,
-        '◧',
-        h('span', { textContent: ' ' + to.title })
-      );
-    }
 }
-// Highlight something in the terminal and the same bar offers a side quest on
-// it, unless it is what the person is typing themselves.
-function offer(words, mouse) {
-  // a drag that ran on past the end of the conversation took the input box along
-  const text = words.split(/^───/m)[0].trim();
-  if (mouse.input || !text || !byId(st.cur)) return;
-  picked = text.replace(/\s*\n\s*/g, ' ').slice(0, 1000);
-  bar.hidden = false;
-  const below = mouse.y + 14 + bar.offsetHeight < innerHeight;
-  bar.style.left = Math.max(8, Math.min(mouse.x - 40, innerWidth - bar.offsetWidth - 8)) + 'px';
-  bar.style.top = (below ? mouse.y + 14 : mouse.y - bar.offsetHeight - 14) + 'px';
+// the question whose words are under the pointer, and where those are on the page
+function litAt(e) {
+  const screen = $('#cli-body .xterm-screen');
+  if (!cli?.x || !screen) return null;
+  const r = screen.getBoundingClientRect();
+  const [w, ht] = [r.width / cli.x.cols, r.height / cli.x.rows];
+  const [col, row] = [(e.clientX - r.left) / w, Math.floor((e.clientY - r.top) / ht)];
+  const on = cli.asides?.find((l) => l.row === row && col >= l.a && col < l.b);
+  if (!on) return null;
+  const own = cli.asides.filter((l) => l.id === on.id);
+  const last = own.at(-1);
+  return {
+    id: on.id,
+    at: { left: r.left + last.a * w, top: r.top + own[0].row * ht, bottom: r.top + (last.row + 1) * ht },
+  };
 }
 
 // Compacting happens in a sheet over the page, the way /tinify-claude looks in the CLI.
@@ -1611,7 +1614,7 @@ const compact = guard(async (id) => {
         );
       if (id !== st.cur) return;
       st.cur = '';
-      return open(copy || id, st.fork);
+      return open(copy || id);
     });
   });
   closeTerminal = () => t.close();
@@ -1812,6 +1815,7 @@ new EventSource('/api/events').onmessage = (m) => {
   const e = JSON.parse(m.data);
   if (e.type === 'state') void loadList();
   if (e.type === 'workshop') void loadShop();
+  if (e.type === 'asides') window.lemux?.emit('asides');
   if (e.type === 'widgets') window.lemux.emit('widgets', e.id);
   // a name in a message just sent that is none of the session's: edited by hand, most likely
   if (e.type === 'broken')
@@ -1861,6 +1865,10 @@ window.lemux = {
   loadList: () => loadList(),
   artIcon,
   turnEl,
+  md,
+  comeUp,
+  cli: () => cli,
+  litAt,
   under,
   carry,
   label,
@@ -1878,7 +1886,7 @@ window.lemux = {
   on: (what, fn) => (heard[what] ??= []).push(fn),
   emit: (what, ...a) => (heard[what] ?? []).forEach((fn) => fn(...a)),
 };
-for (const part of ['shared', 'widgets', 'merge', 'search', 'nudges']) {
+for (const part of ['asides', 'shared', 'widgets', 'merge', 'search', 'nudges']) {
   document.head.append(h('link', { rel: 'stylesheet', href: `/parts/${part}.css` }));
   await import(`/parts/${part}.js`);
 }

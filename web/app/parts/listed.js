@@ -1,18 +1,28 @@
 // What the lists say: which sessions are listed and which only Search finds, and how the names of
 // specs and files are written. This file touches no page, so tests can read it.
 const DAY = 864e5;
-const RECENT = 3; // days
+const RECENT = 2 * 36e5; // hours, in ms
+const OLDER = 30; // days
 const midnight = (t) => new Date(t).setHours(0, 0, 0, 0);
 export const daysAgo = (t, now = Date.now()) => Math.round((midnight(now) - midnight(t)) / DAY);
 
-// Listed: the open one, those brought back by Search, those whose CLI is up, and those used in the
-// last days. An archived one is simply an old one.
-export const isListed = (s, { cur = '', back = new Map(), now = Date.now() } = {}) =>
-  s.id === cur ||
-  back.has(s.id) ||
-  !!s.live ||
-  (s.state ?? 'idle') !== 'idle' ||
-  (!s.archived && now - s.mtime <= RECENT * DAY);
+// What is being worked on: the open one, those cc is at work in, those that wait for the person,
+// and those used in the last hours. An archived one is simply an old one.
+const usedAt = (s) => Math.max(s.archived ? 0 : s.mtime, s.looked ?? 0);
+export const isListed = (s, { cur = '', now = Date.now() } = {}) =>
+  s.id === cur || !!s.turn || (s.state ?? 'idle') !== 'idle' || now - usedAt(s) <= RECENT;
+
+// The rest, by the day something was last said in them, newest first: [day, its sessions].
+// What is older still is found with Search.
+export function byDay(sessions, now = Date.now()) {
+  const days = new Map();
+  for (const s of [...sessions].sort((a, b) => b.mtime - a.mtime)) {
+    const d = Math.max(0, daysAgo(s.mtime, now));
+    if (d <= OLDER) days.set(d, [...(days.get(d) ?? []), s]);
+  }
+  const name = (d) => (d < 1 ? 'Earlier today' : d < 2 ? 'Yesterday' : `${d} days ago`);
+  return [...days].map(([d, all]) => [name(d), all]);
+}
 
 // Every session whose title has the words typed, newest first.
 export function found(sessions, typed) {

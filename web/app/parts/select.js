@@ -23,6 +23,19 @@ export function topFrom(kept, screen, top, picked = () => false) {
   return best;
 }
 
+// Where words are in what the terminal shows, whatever whitespace the lines put between them.
+// `before` and `after` are what stood around them: a short word is on the screen more than once.
+const reEsc = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const wordsRe = (excerpt, flags = '') =>
+  new RegExp(excerpt.trim().split(/\s+/).map(reEsc).join('\\s*'), flags);
+export function findWords(text, { excerpt, before = '', after = '' }) {
+  const [b, w, a] = [before, excerpt, after].map((x) => (x.trim() ? wordsRe(x).source : ''));
+  const m = new RegExp(`${b}\\s*(${w})\\s*${a}`, 'd').exec(text);
+  if (m) return { index: m.indices[1][0], length: m[1].length };
+  const alone = excerpt.length >= 20 && wordsRe(excerpt).exec(text); // long enough to be the same words
+  return alone ? { index: alone.index, length: alone[0].length } : null;
+}
+
 const BULLET = /^\s*(?:[●⏺•*-]|\d+[.)])\s+/;
 const starts = (line) => (BULLET.exec(line) ?? /^\s*/.exec(line))[0].length;
 // The highlighted lines as text to copy or ask about. `full` is the whole line, `from` where the
@@ -49,6 +62,7 @@ export function wordsOf(lines, width) {
 }
 
 // ---------- on a terminal ----------
+const LABEL = / *Jump to bottom \(click\) ↓ */; // the CLI's own, over whatever line is under it
 const passed = new WeakSet(); // clicks that are the CLI's
 // `inputTop()`: the row the input box starts on. `onPick(text, { input })`: something was
 // highlighted, in the input box or in what cc wrote.
@@ -82,8 +96,11 @@ export function selecting(x, box, { inputTop, onPick }) {
     texts.forEach((text, row) => {
       const n = top + row;
       const had = kept.get(n);
-      if (had?.text === text || (had && picked(n) && !drag)) return;
-      kept.set(n, { text, cells: cells(row) });
+      const label = LABEL.exec(text);
+      if (had?.text === text || (had && !had.label && (label || (picked(n) && !drag)))) return;
+      const all = cells(row);
+      if (label) all.fill(' ', label.index, label.index + label[0].length);
+      kept.set(n, { text, cells: all, label: !!label });
     });
 
   // the part of it that is on the screen; nothing if cc has drawn something else there
@@ -254,6 +271,18 @@ export function selecting(x, box, { inputTop, onPick }) {
     clear,
     text,
     stop: letGo,
+    // the rest of the lines it starts and ends on
+    around() {
+      if (!sel) return { before: '', after: '' };
+      const [a, b] = ends();
+      const cellsOf = (n) => kept.get(n)?.cells ?? [];
+      const before = cellsOf(a.n).slice(0, a.col).join('').replace(BULLET, '').trim();
+      const after = cellsOf(b.n)
+        .slice(b.col + 1)
+        .join('')
+        .trim();
+      return { before: before.slice(-60), after: after.slice(0, 60) };
+    },
     // where the words are on the page, to put something under them
     place() {
       const own = x.getSelectionPosition();
