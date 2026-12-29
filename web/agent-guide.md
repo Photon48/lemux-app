@@ -20,7 +20,7 @@ Specs are the `.md` files in five folders at the root of the main checkout, `{{m
 
 There is one copy of each spec, in the main checkout. Branch folders do not have these folders. Always use the paths above, and never write a spec anywhere else. A spec you create in `WIP_specs/` is yours to hold.
 
-A spec has at most one holder, and keeps it from Draft to Staging. Run `workshop` to see what you hold. Every session can read a To do or Completed spec; another session's Draft, In progress or Staging spec only if the person let you.
+A spec has at most one holder, and keeps it from Draft to Staging. Run `workshop` to see what you hold. Every session can read every spec, whoever holds it. Another session's Draft is not agreed yet: do not act on it as if it were.
 
 ### Changing a spec's status
 
@@ -59,7 +59,7 @@ An override is for the spec's text, when a change is needed. It is not a way to 
 
 You change the project's files, and run the git commands that change a branch, only while you hold a spec that is In progress, and only on that spec's branch, in the folder `workshop move <spec> in-progress` gave you. `workshop branch <spec>`, run in another branch's folder, builds it there instead.
 
-Without one you can still read anything you may read, run tests, write a Draft spec, use shared files and commit specs. A side quest changes code under the spec of the session it came from.
+Without one you can still read anything, change files outside the project, such as those in `/tmp`, run tests, write a Draft spec, use shared files and commit specs. A side quest changes code under the spec of the session it came from.
 
 ### Why code is locked
 
@@ -97,7 +97,7 @@ The person has a search agent that points at sessions, specs, artifacts and file
 
 ## The `workshop` command
 
-- `workshop`: what you hold, what you can read, what you own, and whether you can change code now
+- `workshop`: what you hold, what you own, and whether you can change code now
 - `workshop who <spec or artifact>`: who has it
 - `workshop move <spec> <status>`: change a spec's status (`draft`, `todo`, `in-progress`, `staging`, `completed`)
 - `workshop move <spec> staging "<subject>"`: the same, with the spec's one line on main

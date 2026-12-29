@@ -521,15 +521,7 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
         ? [`Open for you to change the text of, under an override:\n${list(mine.overrides, spec)}`]
         : []),
       codeSays(me, here),
-      ...(mine.reads.length
-        ? [
-            `You can read, not write:\n${list(mine.reads, (n) => {
-              const h = W.holderOf(w, n);
-              return `${spec(n)}, ${h ? `held by ${quoted(h)}` : 'held by nobody'}`;
-            })}`,
-          ]
-        : []),
-      'Every session can read the specs in To do and Completed.',
+      'Every session can read every spec.',
       ...asks
         .filter((a) => a.by === me)
         .map((a) => `Asked for, and the person has not answered yet: ${a.what}`),
@@ -577,16 +569,10 @@ async function workshopSays(me: string, req: http.IncomingMessage, q: URLSearchP
     return found
       .map((s) => {
         const h = W.holderOf(w, s.name);
-        const readers = w.specs[s.name]?.readers ?? [];
         return [
           `${s.file} (${s.group.name}): `,
           !s.group.held ? 'no session holds it' : h ? `held by ${quoted(h)}` : 'held by nobody',
           h === me ? ' (that is you)' : '',
-          s.group.open
-            ? '; every session can read it'
-            : readers.length
-              ? `; ${readers.map(quoted).join(', ')} can read it`
-              : '',
           pct(s.name),
           w.specs[s.name]?.branch && s.group.key !== 'done'
             ? `; built on the branch ${w.specs[s.name].branch}`
@@ -720,7 +706,6 @@ function specRow(s: W.SpecFile, w = shop(), all = W.specsIn(DIR)) {
     file: s.file,
     ...(r?.progress === undefined || s.group.key === 'wip' ? {} : { progress: r.progress }),
     holder,
-    readers: s.group.held && !s.group.open ? (r?.readers ?? []) : [],
     ...(s.group.held && !holder && lastEditor(s.name) ? { last: lastEditor(s.name) } : {}),
     ...(r?.branch && s.group.key !== 'done' && s.group.key !== 'wip' ? { branch: r.branch } : {}),
     // the sessions changing its text under an override, and why
@@ -1735,11 +1720,6 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
         return no ? refused(no) : json(res, 200, { ok: true });
       }
       reshape((w) => W.handed(w, spec.name, who, W.PERSON), 'the person passed it on');
-      return json(res, 200, { ok: true });
-    }
-    if (p === '/api/workshop/read') {
-      if (spec.group.open) return json(res, 409, { error: 'every session can read it already' });
-      reshape((w) => (b.on === false ? W.stopReading(w, spec.name, who) : W.letRead(w, spec.name, who)));
       return json(res, 200, { ok: true });
     }
     return json(res, 404, { error: 'not found' });

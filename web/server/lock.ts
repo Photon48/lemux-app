@@ -1,18 +1,19 @@
 // The lock: what the app answers when a session's CLI is about to use a tool.
 // Every CLI lemux-app starts runs a small hook before each tool call
-// (bin/lemux-lock), which asks the app; the app decides here. A spec is edited
-// by its holder while it is a Draft and through an override after that, read by
-// those the person let read it, and the folders of which there is one copy are
-// used in the main checkout and nowhere else. And code follows the spec: the
-// project's other files are written only by a session that holds a spec that is
-// In progress, on that spec's branch, or that opened a code override there.
+// (bin/lemux-lock), which asks the app; the app decides here. It judges what a
+// call changes, and never what it reads. A spec is edited by its holder while it
+// is a Draft and through an override after that, and the folders of which there
+// is one copy are used in the main checkout and nowhere else. And code follows
+// the spec: the project's other files are written only by a session that holds a
+// spec that is In progress, on that spec's branch, or that opened a code
+// override there. A file outside the project is nobody's business.
 //
-// What gets past it, by measurement: a spec named with @ in the prompt (attached
-// with no tool call), a search that names no folder, and a shell command that
-// hides the path it means (a variable, a script it wrote first). The guide
-// tells a session not to; this is the part the program can hold to.
+// What gets past it: a shell command that hides the path it writes (a variable
+// from elsewhere, a script). The guide tells a session not to; this is the part
+// the program can hold to.
 import fs from 'node:fs';
 import path from 'node:path';
+import * as S from './shell.js';
 import * as W from './workshop.js';
 
 export type Call = { tool: string; input: Record<string, unknown>; cwd: string };
@@ -109,7 +110,8 @@ function file(at: string, writing: boolean, x: World, text?: string): Verdict {
   if (writing && f === real(x.store)) return { deny: RECORDS };
   const theirs = writing && notMine(f, x);
   if (theirs) return { deny: theirs };
-  const wrong = stray(f, x);
+  // looked for where it is not: told where it is
+  const wrong = writing || !exists(f) ? stray(f, x) : '';
   if (wrong) return { deny: wrong };
   const spec = W.place(x.main, f);
   if (!spec) {
@@ -123,8 +125,8 @@ function file(at: string, writing: boolean, x: World, text?: string): Verdict {
     const no = W.refusal(x.shop, x.me, spec, 'create', x.title) || unsaid(spec, text);
     return no ? { deny: no } : { created: spec.name };
   }
-  const no =
-    W.refusal(x.shop, x.me, spec, writing ? 'write' : 'read', x.title) || (writing ? unsaid(spec, text) : '');
+  if (!writing) return {};
+  const no = W.refusal(x.shop, x.me, spec, 'write', x.title) || unsaid(spec, text);
   return no ? { deny: no } : {};
 }
 // what an Edit would leave in the file
@@ -141,163 +143,114 @@ function edited(at: string, edits: { old: string; new: string; all: boolean }[])
   }
   return text;
 }
-// a search told where to look: every spec there has to be one it may read
-function search(at: string, x: World): Verdict {
-  const f = real(at);
-  const wrong = stray(f, x);
-  if (wrong) return { deny: wrong };
-  if (W.place(x.main, f) && exists(f) && fs.statSync(f).isFile()) return file(f, false, x);
-  const closed = W.specsIn(x.main).filter(
-    (s) => (s.file === f || s.file.startsWith(f + path.sep)) && W.access(x.shop, x.me, s) === 'none'
-  );
-  // the whole project, or a folder above the specs: its other files are the session's to search
-  const among = W.GROUPS.some((g) => {
-    const dir = path.join(x.main, g.folder);
-    return f === dir || f.startsWith(dir + path.sep);
-  });
-  return among && closed.length
-    ? {
-        deny: `Refused. This search covers specs you cannot read: ${closed.map((s) => s.name).join(', ')}. Search a spec you hold or can read, by its own path.`,
-      }
-    : {};
-}
-// A shell command: all that can be told is which paths it names, so that is
-// what is judged. Each word is read as a path from the folder the command runs
-// in and from any folder it changes to, with * and ? filled in from the disk.
-const WRITES = /(^|[\s;|&(])(sed\s+(-\S+\s+)*-\S*i|perl\s+(-\S+\s+)*-\S*i|tee|rm|mv|truncate|dd|patch)(\s|$)/;
-const COPIES = /(^|[\s;|&(])(git\s+mv|mv|cp|rsync|ln|install)\s/;
-const RENAMES = /(^|[\s;|&(])(git\s+mv|mv)\s/;
+// ---------- a shell command ----------
+// Judged by the files its steps write (shell.ts), and by the git commands in it.
 // the git commands that change a branch
-const BUILDS =
-  /(^|[\s;|&(])git\s+(?:-[Cc]\s+\S+\s+)*(commit|merge|rebase|cherry-pick|revert|reset|checkout|switch|restore|stash|apply|am|push|pull)(\s|$)/;
-const COMMITS = /(^|[\s;|&(])git\s+(?:-[Cc]\s+\S+\s+)*commit(\s|$)/;
-const QUOTED = /'[^']*'|"[^"]*"/g; // a commit's message is not a list of paths
+const BUILDS = new Set(
+  'commit merge rebase cherry-pick revert reset checkout switch restore stash apply am push pull'.split(' ')
+);
 // Merging a spec into main is the person's, by whatever road: GitHub's own merge, a push onto
 // main from a branch, or a spec's branch merged in the main folder.
-const GH = /(^|[\s;|&(])gh\s+(?:-\S+\s+\S+\s+)*/.source;
-const PR_MERGE = new RegExp(`${GH}(pr\\s+(?:-\\S+\\s+\\S+\\s+)*merge(\\s|$)|api\\s[^;|&]*/merge\\b)`);
-const GRAPHQL = new RegExp(`${GH}api\\s+graphql\\b`);
+const PR_MERGE = /^gh\s(?:-\S+\s+\S+\s+)*(pr\s+(?:-\S+\s+\S+\s+)*merge(\s|$)|api\s.*\/merge\b)/;
+const GRAPHQL = /^gh\s(?:-\S+\s+\S+\s+)*api\s+graphql\b/;
 const ONLY_THE_PERSON =
   'Refused. Only the person merges a spec: they move it to Completed, or merge its pull request on GitHub. Your part ends at Staging.';
-function merges(command: string, cwd: string, x: World): boolean {
-  const main = x.trees?.find((t) => real(t.path) === real(x.main))?.name;
-  const said = command.replace(QUOTED, ' ');
-  // an address may be in quotes; a commit's message that speaks of merging is not one
-  const bare = command.replace(QUOTED, (q) => (/\s/.test(q) ? ' ' : q.slice(1, -1)));
-  if (PR_MERGE.test(bare)) return true;
-  if (GRAPHQL.test(said) && /mergePullRequest|enablePullRequestAutoMerge/.test(command)) return true;
-  if (!main) return false;
-  const live = W.specsIn(x.main)
-    .filter((s) => s.group.key === 'doing' || s.group.key === 'staging')
-    .map((s) => x.shop.specs[s.name]?.branch ?? '')
-    .filter((b) => b && b !== main);
-  const words = (re: RegExp) => [...said.matchAll(re)].flatMap((m) => m[1].split(/\s+/).filter(Boolean));
-  const onto = words(/(?:^|[\s;|&(])git\s+(?:-[Cc]\s+\S+\s+)*push\s([^;|&]*)/g);
-  if (
-    onto.some((w) =>
-      new RegExp(`^\\+?[^:]+:(refs/heads/)?${main.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`).test(w)
-    )
-  )
+function merges(s: S.Step, x: World): boolean {
+  // a title or a message that speaks of merging is not a merge
+  const said = s.words.map((w) => (/\s/.test(w) ? '…' : w)).join(' ');
+  if (PR_MERGE.test(said)) return true;
+  if (GRAPHQL.test(said) && s.words.some((w) => /mergePullRequest|enablePullRequestAutoMerge/.test(w)))
     return true;
-  const taken = words(/(?:^|[\s;|&(])git\s+(?:-[Cc]\s+\S+\s+)*(?:merge|pull|cherry-pick|rebase)\s([^;|&]*)/g);
-  if (!taken.some((w) => live.some((b) => w === b || w.endsWith(`/${b}`)))) return false;
-  const dirs = named(said, cwd)
-    .map((d) => d.file)
-    .filter((f) => exists(f) && fs.statSync(f).isDirectory());
-  return branchAt(dirs.at(-1) ?? real(cwd), x) === main;
-}
-function named(command: string, cwd: string): { file: string; into: boolean }[] {
-  const words = command.split(/[\s;|&()'"`=]+/).filter(Boolean);
-  const bases = [cwd];
-  words.forEach((t, i) => {
-    if (words[i - 1] === 'cd' || words[i - 1] === 'pushd') bases.push(path.resolve(bases.at(-1)!, t));
-  });
-  const out: { file: string; into: boolean }[] = [];
-  for (const raw of words) {
-    const into = raw.startsWith('>'); // the command's output goes into it
-    const t = raw.replace(/^[<>]+/, '');
-    if (!t || t.startsWith('-')) continue;
-    for (const base of bases) {
-      let found = [t];
-      if (/[*?[{]/.test(t))
-        try {
-          found = fs.globSync(t, { cwd: base }).slice(0, 500);
-        } catch {
-          /* not a pattern the disk can fill in */
-        }
-      for (const f of found) out.push({ file: real(path.resolve(base, f)), into });
-    }
-  }
-  return out;
-}
-// commands that say what is in a folder without saying what is in its files
-const LISTS = /^\s*(ls|tree|stat|mkdir|git\s+(status|add|commit|log))\b[^;|&]*$/;
-function shell(command: string, x: World, cwd: string): Verdict {
-  const store = real(x.store);
-  const all = named(command.replace(/(>+)\s+/g, '$1'), cwd);
-  const folderOf = (f: string) => W.GROUPS.find((g) => f === path.join(x.main, g.folder));
-  if (merges(command, cwd, x)) return { deny: ONLY_THE_PERSON };
-  const statuses = new Set(
-    all.flatMap(({ file: f }) => folderOf(f)?.key ?? W.place(x.main, f)?.group.key ?? [])
+  const main = x.trees?.find((t) => real(t.path) === real(x.main))?.name;
+  const g = S.git(s);
+  if (!main || !g) return false;
+  if (g.does === 'push')
+    return g.args.some((a) => /^\+?[^:]+:/.test(a) && a.replace(/^[^:]+:(refs\/heads\/)?/, '') === main);
+  if (!['merge', 'pull', 'cherry-pick', 'rebase'].includes(g.does) || !g.dir) return false;
+  const live = W.specsIn(x.main)
+    .filter((sp) => sp.group.key === 'doing' || sp.group.key === 'staging')
+    .map((sp) => x.shop.specs[sp.name]?.branch ?? '')
+    .filter((b) => b && b !== main);
+  return (
+    g.args.some((a) => live.some((b) => a === b || a.endsWith(`/${b}`))) && branchAt(real(g.dir), x) === main
   );
-  if (statuses.size > 1 && COPIES.test(command))
-    return {
-      deny: "Refused. A spec's file is not moved by hand: the app moves it, so that its session and its percent go with it. To change its status, run: workshop move <spec> <status>",
-    };
-  const specs = all.flatMap(({ file: f }) => (W.place(x.main, f) ? [f] : []));
-  if (RENAMES.test(command) && specs.some(exists) && specs.some((f) => !exists(f)))
-    return {
-      deny: 'Refused. A spec is not renamed by hand: it would lose its session and its history. Ask the person to rename it in the app.',
-    };
-  // a git command that changes a branch: judged where it runs, unless all it takes is specs
-  if (BUILDS.test(command)) {
-    const at = named(command.replace(QUOTED, ' '), cwd)
-      .map((d) => d.file)
-      .filter(exists);
-    const dirs = at.filter((f) => fs.statSync(f).isDirectory());
-    const where = dirs.at(-1) ?? real(cwd);
-    const oneCopy = (f: string) => W.ONE_COPY.some((d) => under(f, path.join(real(x.main), d)));
-    const code = at.filter((f) => !dirs.includes(f) && branchAt(f, x) !== undefined);
-    const takes = [...at.filter(oneCopy), ...(x.staged?.(where) ?? [])];
-    const onlySpecs = COMMITS.test(command) && !code.length && takes.length > 0 && takes.every(oneCopy);
-    const no = onlySpecs ? '' : build(where, x);
-    if (no) return { deny: no, code: true };
+}
+// a commit that takes specs and shared files only: by what is staged, and what the command adds
+function onlySpecs(all: S.Step[], where: string, x: World): boolean {
+  const oneCopy = (f: string) => W.ONE_COPY.some((d) => under(f, path.join(real(x.main), d)));
+  const takes = [...(x.staged?.(where) ?? [])];
+  for (const g of all.flatMap((s) => S.git(s) ?? [])) {
+    if (g.does !== 'add' && g.does !== 'commit') continue;
+    const said = g.args.filter(
+      (a, i) =>
+        !a.startsWith('-') &&
+        !(g.does === 'commit' && /^(-[a-zA-Z]*[mF]|--message|--file)$/.test(g.args[i - 1] ?? ''))
+    );
+    // everything there is, not only specs
+    if (!said.length && g.args.some((a) => /^(-[a-zA-Z]*[aAu][a-zA-Z]*|--all|--update)$/.test(a)))
+      return false;
+    takes.push(...said.flatMap((a) => S.at(a, g.dir ?? where) ?? []).map(real));
   }
-  const writes = WRITES.test(command) || COPIES.test(command);
-  for (const { file: f, into } of all) {
-    if (f === store) return { deny: RECORDS };
-    const theirs = (into || writes) && notMine(f, x);
-    if (theirs) return { deny: theirs };
-    const wrong = stray(f, x);
-    if (wrong) return { deny: wrong };
-    const spec = W.place(x.main, f);
-    if (!folderOf(f) && !spec) {
-      // a file of the project's code, written by a command that says so
-      const isFile = !exists(f) || fs.statSync(f).isFile();
-      const no = into || (writes && isFile) ? build(f, x) : '';
+  return takes.length > 0 && takes.every(oneCopy);
+}
+// one file or folder that a command writes
+function written(at: string, x: World): Verdict {
+  const f = real(at);
+  if (f === real(x.store)) return { deny: RECORDS };
+  const no = notMine(f, x) || stray(f, x);
+  if (no) return { deny: no };
+  // a folder of specs is every spec in it
+  const spec = W.place(x.main, f);
+  const isDir = exists(f) && fs.statSync(f).isDirectory();
+  if (isDir && (spec || W.GROUPS.some((g) => f === path.join(x.main, g.folder)))) {
+    const held = W.specsIn(x.main).filter((s) => under(s.file, f));
+    const deny = held.map((s) => W.refusal(x.shop, x.me, s, 'write', x.title)).find(Boolean);
+    return deny ? { deny } : {};
+  }
+  if (spec) {
+    const deny = exists(f)
+      ? W.refusal(x.shop, x.me, spec, 'write', x.title)
+      : movedTo(spec, x) || W.refusal(x.shop, x.me, spec, 'create', x.title);
+    return deny ? { deny } : {};
+  }
+  const deny = build(f, x);
+  return deny ? { deny, code: true } : {};
+}
+// a spec copied or moved to another status, or renamed
+function byHand(w: S.Writes, x: World): string {
+  const statusOf = (f: string) =>
+    W.GROUPS.find((g) => f === path.join(x.main, g.folder))?.key ?? W.place(x.main, f)?.group.key;
+  const from = w.from.map(real);
+  const to = w.files.map(real).filter((f) => !from.includes(f));
+  const was = from.flatMap((f) => statusOf(f) ?? []);
+  const is = to.flatMap((f) => statusOf(f) ?? []);
+  if (was.some((a) => is.some((b) => a !== b)))
+    return "Refused. A spec's file is not moved by hand: the app moves it, so that its session and its percent go with it. To change its status, run: workshop move <spec> <status>";
+  return w.moves &&
+    is.length &&
+    from.some((f) => W.place(x.main, f) && exists(f)) &&
+    to.some((f) => !exists(f))
+    ? 'Refused. A spec is not renamed by hand: it would lose its session and its history. Ask the person to rename it in the app.'
+    : '';
+}
+function shell(command: string, x: World, cwd: string): Verdict {
+  const all = S.steps(command, cwd);
+  if (all.some((s) => merges(s, x))) return { deny: ONLY_THE_PERSON };
+  for (const s of all) {
+    // a git command that changes a branch: judged where it runs, unless all it takes is specs
+    const g = S.git(s);
+    if (g?.dir && BUILDS.has(g.does)) {
+      const where = real(g.dir);
+      const no = g.does === 'commit' && onlySpecs(all, where, x) ? '' : build(where, x);
       if (no) return { deny: no, code: true };
-      continue;
     }
-    if (!exists(f)) {
-      const moved = spec ? movedTo(spec, x) : '';
-      if (moved) return { deny: moved };
-      // a spec that is not there yet, about to be written by the command
-      const no = spec && into ? W.refusal(x.shop, x.me, spec, 'create', x.title) : '';
-      if (no) return { deny: no };
-      continue;
+    const w = S.writes(s);
+    const hand = byHand(w, x);
+    if (hand) return { deny: hand };
+    for (const f of w.files) {
+      const v = written(f, x);
+      if (v.deny) return v;
     }
-    if (fs.statSync(f).isDirectory()) {
-      // every step of the command only lists: "git add WIP_specs && git commit -m …"
-      const lists = command.split(/&&|;/).every((step) => LISTS.test(step));
-      const no = lists ? '' : search(f, x).deny;
-      if (no) return { deny: no };
-      continue;
-    }
-    if (!spec) continue;
-    // a spec it may read: the command must not be one that writes where it is pointed
-    const wants = into || WRITES.test(command) ? 'write' : 'read';
-    const no = W.refusal(x.shop, x.me, spec, wants, x.title);
-    if (no) return { deny: no };
   }
   return {};
 }
@@ -324,8 +277,6 @@ export function verdict(c: Call, x: World): Verdict {
     }
     case 'NotebookEdit':
       return c.input.notebook_path ? file(at(c.input.notebook_path), true, x) : {};
-    case 'Grep':
-      return c.input.path ? search(at(c.input.path), x) : {};
     case 'Bash':
       return shell(str(c.input.command), x, c.cwd);
     default: {
@@ -342,7 +293,7 @@ export function verdict(c: Call, x: World): Verdict {
 
 // What the CLI is handed at start: run the hook before these tools.
 export const TOOLS =
-  'Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Bash|mcp__claude-artifacts__.*|mcp__.*Claude_Docs__.*';
+  'Read|Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__claude-artifacts__.*|mcp__.*Claude_Docs__.*';
 // The same hook runs when the person sends a prompt (the app says what changed
 // for this session since its last turn) and when a turn ends (what the session
 // had open for that turn closes).

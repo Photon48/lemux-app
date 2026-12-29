@@ -6,7 +6,7 @@ import path from 'node:path';
 import * as L from '../server/lock.js';
 import * as W from '../server/workshop.js';
 
-// A holds hold.md and R can read it; nobody holds free.md; B has nothing but its own.md.
+// A holds hold.md; nobody holds free.md; B has nothing but its own.md.
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lemux-lock-')));
 const main = path.join(root, 'main');
 const branch = path.join(root, 'branch');
@@ -14,7 +14,6 @@ const store = path.join(root, 'lemux', 'app.json');
 const spec = (file: string) => path.join(main, file);
 const shop = W.empty();
 W.pass(shop, 'hold.md', 'A');
-W.letRead(shop, 'hold.md', 'R');
 W.pass(shop, 'own.md', 'B');
 
 before(() => {
@@ -70,7 +69,7 @@ test('the holder reads and writes its spec with every file tool', () => {
   for (const [tool, key] of WRITERS) allowed(ask('A', tool, { [key]: spec('WIP_specs/hold.md') }));
 });
 
-test('a reader reads the spec and is refused every way of writing it', () => {
+test('another session reads the spec and is refused every way of writing it', () => {
   allowed(read('R', spec('WIP_specs/hold.md')));
   for (const [tool, key] of WRITERS)
     refused(
@@ -79,19 +78,13 @@ test('a reader reads the spec and is refused every way of writing it', () => {
     );
 });
 
-test('a session with nothing is refused both, and told who holds the spec', () => {
-  refused(read('B', spec('WIP_specs/hold.md')), /"Session A" holds hold\.md/);
-  for (const [tool, key] of WRITERS)
-    refused(ask('B', tool, { [key]: spec('WIP_specs/hold.md') }), /"Session A" holds hold\.md/);
-});
-
 test('a path is taken from the folder the session is in', () => {
-  refused(ask('B', 'Read', { file_path: 'WIP_specs/hold.md' }), /holds hold\.md/);
-  refused(ask('B', 'Read', { file_path: '../WIP_specs/hold.md' }, spec('src')), /holds hold\.md/);
+  refused(ask('B', 'Write', { file_path: 'WIP_specs/hold.md' }), /holds hold\.md/);
+  refused(ask('B', 'Write', { file_path: '../WIP_specs/hold.md' }, spec('src')), /holds hold\.md/);
 });
 
-test('an unheld spec is refused to every session', () => {
-  refused(read('A', spec('WIP_specs/free.md')), /Nobody holds free\.md/);
+test('an unheld spec is read by every session and written by none', () => {
+  allowed(read('A', spec('WIP_specs/free.md')));
   refused(write('A', spec('WIP_specs/free.md')), /Nobody holds free\.md/);
 });
 
@@ -140,7 +133,7 @@ test('a new spec in any other status folder is refused', () => {
 });
 
 test('a link to a spec is the spec', () => {
-  refused(read('B', spec('link.md')), /"Session A" holds hold\.md/);
+  allowed(read('B', spec('link.md')));
   refused(write('R', spec('link.md')), /"Session A" holds hold\.md/);
   allowed(write('A', spec('link.md')));
 });
@@ -171,39 +164,6 @@ test('from a branch folder a session uses the spec it holds in the main checkout
   refused(ask('B', 'Edit', { file_path: spec('WIP_specs/hold.md') }, branch), /"Session A" holds/);
 });
 
-// ---------- searching ----------
-test('a search of one spec needs the right to read it', () => {
-  const grep = (me: string, at: string) => ask(me, 'Grep', { pattern: 'x', path: at });
-  allowed(grep('A', spec('WIP_specs/hold.md')));
-  allowed(grep('R', spec('WIP_specs/hold.md')));
-  refused(grep('B', spec('WIP_specs/hold.md')), /"Session A" holds hold\.md/);
-});
-
-test('a search of a spec folder is refused when it holds a spec the session cannot read, and names it', () => {
-  const grep = (me: string, at: string) => ask(me, 'Grep', { pattern: 'x', path: at });
-  const v = grep('A', spec('WIP_specs'));
-  refused(v, /cannot read: free\.md\./);
-  refused(grep('B', spec('WIP_specs')), /free\.md, hold\.md/);
-  allowed(grep('B', spec('staging_specs')));
-  allowed(grep('A', spec('todo_specs')));
-  allowed(grep('A', spec('in_progress_specs')));
-});
-
-test('a search of the project root, or with no folder named, is let through', () => {
-  allowed(ask('B', 'Grep', { pattern: 'x', path: main }));
-  allowed(ask('B', 'Grep', { pattern: 'x' }));
-});
-
-// ---------- the shell ----------
-test('a shell command that names a spec needs the right to read it', () => {
-  refused(run('B', 'cat WIP_specs/hold.md'), /"Session A" holds hold\.md/);
-  refused(run('B', `cd src && head -3 "${spec('WIP_specs/hold.md')}" | wc -l`), /"Session A" holds hold\.md/);
-  refused(run('B', 'cat <WIP_specs/hold.md'), /"Session A" holds hold\.md/);
-  allowed(run('R', 'cat WIP_specs/hold.md'));
-  allowed(run('A', 'cat WIP_specs/hold.md'));
-  allowed(run('B', 'cat todo_specs/later.md completed_specs/done.md'));
-});
-
 test('no session moves a spec to another status, not even its holder', () => {
   for (const command of [
     'git mv WIP_specs/hold.md in_progress_specs/',
@@ -224,7 +184,7 @@ test('a spec reached by the path it had before it moved is refused with where it
   refused(v, /own\.md is not in WIP_specs\/ any more\. It is Staging now/);
   assert.ok(v.deny?.includes(spec('staging_specs/own.md')));
   refused(write('B', spec('in_progress_specs/own.md')), /It is Staging now/);
-  refused(run('B', 'cat todo_specs/own.md'), /It is Staging now/);
+  refused(run('B', 'echo x > todo_specs/own.md'), /It is Staging now/);
 });
 
 // ---------- what a spec's text does not say ----------
@@ -397,6 +357,133 @@ test('under a code override a session writes the project with no spec, on that b
   );
 });
 
+// ---------- the shell ----------
+test('no command that only reads is refused, whoever holds the specs it names', () => {
+  for (const command of [
+    'cat WIP_specs/hold.md WIP_specs/free.md',
+    `cd src && head -3 "${spec('WIP_specs/hold.md')}" | wc -l`,
+    'cat <WIP_specs/hold.md',
+    'ls *_specs',
+    'ls WIP_specs | head',
+    'ls WIP_specs; cat src/a.ts',
+    'ls WIP_specs 2>/dev/null; npm test',
+    'grep -rn foo . --exclude-dir=WIP_specs',
+    'find . -name "*.md" -not -path "./WIP_specs/*"',
+    'wc -l */*.md',
+    'grep -n "rm " src/a.ts',
+    'cat todo_specs/own.md', // it moved; there is nothing there
+    `cat ${store}`,
+  ])
+    allowed(sh('R', command));
+  allowed(sh('R', 'ls WIP_specs', branch));
+  allowed(code('R', 'Grep', { pattern: 'x', path: spec('WIP_specs') }));
+});
+
+test('a command that writes outside the project is let through, whatever it reads', () => {
+  const tmp = path.join(root, 'tmp');
+  fs.mkdirSync(path.join(tmp, 'repo'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'page.html'), 'x');
+  for (const command of [
+    `cp src/a.ts ${tmp}/a.ts`,
+    `cp WIP_specs/hold.md ${tmp}`,
+    `cat src/a.ts | tee ${tmp}/a.ts`,
+    `rm ${tmp}/page.html; cat src/a.ts`,
+    `mv ${tmp}/page.html ${tmp}/other.html`,
+    `sed -i '' 's/x/y/' ${tmp}/page.html && diff ${tmp}/page.html src/a.ts`,
+    `sed -i '' -e 's/x/y/' -e 's/a/b/' ${tmp}/page.html; cat src/a.ts`,
+    `cd ${tmp} && echo hi > new.html`,
+    `cd ${tmp} && rm page.html`,
+    `echo hi > ${tmp}/new.html`,
+    `cd ${tmp}/repo && git commit -m x`,
+    `mkdir -p ${tmp}/fresh && cd ${tmp}/fresh && git init && git commit -m x`,
+    `D=${tmp}; echo hi > $D/new.html`,
+    'D=$(mktemp -d); cp src/a.ts "$D/a.ts"; cd "$D" && rm a.ts',
+    `find ${tmp} -name '*.html' -delete`,
+    `find ${tmp} -name '*.html' | xargs rm`,
+    'find src -name "*.ts" | xargs grep foo',
+    'npm test 2>&1 | tail -5 > /dev/null',
+  ])
+    allowed(sh('R', command));
+});
+
+test('text in quotes and heredocs is not a command', () => {
+  for (const command of [
+    `node -e 'const f = (n) => total; console.log(f(1))'`,
+    `python3 -c 'print(1 if a > b else 2)'`,
+    `python3 -c "print(1 if a > b else 2)"`,
+    `cat > /tmp/p.html <<'EOF'\n<p>a > b</p>\nrm src/a.ts\ngh pr merge 7\nEOF`,
+    `cat > /tmp/p.js <<EOF\nxs.map((x) => x.id)\nEOF\ncat src/a.ts`,
+    'echo "run rm src/a.ts; git commit -m x"',
+    'ls # > src/a.ts',
+  ])
+    allowed(sh('R', command));
+});
+
+test('a write that reaches the project is refused, from wherever and however it is said', () => {
+  const tmp = path.join(root, 'tmp');
+  fs.mkdirSync(tmp, { recursive: true });
+  for (const command of [
+    `cp ${tmp}/a.ts src/a.ts`,
+    `cp ${tmp}/a.ts src`,
+    'cd src && echo x > a.ts',
+    `mv src/a.ts ${tmp}/a.ts`,
+    `cd ${tmp} && cd ${main} && rm src/a.ts`,
+    `cd ${tmp} && cd - && rm src/a.ts`,
+    `(cd ${tmp} && ls); rm src/a.ts`,
+    `echo hi | tee ${tmp}/a src/a.ts`,
+    `cat <<'EOF' > src/a.ts\nhello\nEOF`,
+    `cat <<'EOF' > ${tmp}/x\nhello\nEOF\nrm src/a.ts`,
+    'rm "src/a.ts"',
+    'rm -rf src',
+    'rm src/*.ts',
+    'F=src/a.ts; rm $F',
+    'for f in src/*.ts; do sed -i "" "s/a/b/" "$f"; done',
+    'for f in $(ls src); do rm "src/$f"; done',
+    'if true; then rm src/a.ts; fi',
+    'echo "$(rm src/a.ts)"',
+    'bash -c "rm src/a.ts"',
+    "perl -pi -e 's/a/b/' src/a.ts",
+    'dd if=/dev/null of=src/a.ts',
+    'git rm src/a.ts',
+    'git mv src/a.ts src/b.ts',
+    "find src -name '*.ts' -exec sed -i '' 's/a/b/' {} \\;",
+    'find src -name "*.ts" -delete',
+    'grep -rl foo src | xargs rm',
+    `patch -p1 < ${tmp}/x.diff`,
+    `cd ${tmp} && git -C ${main} commit -m x`,
+    'cd "$(git rev-parse --show-toplevel)" && git commit -m x',
+    'npm test &> src/log.txt',
+  ])
+    refused(sh('R', command), /cannot change the project/);
+});
+
+test('a command made to be long to read is read quickly, and what it plainly writes is judged', () => {
+  const from = performance.now();
+  for (const command of [
+    `X='eval $X'; eval $X`,
+    'X=aaaaaaaa;' + 'X=$X$X;'.repeat(40) + 'echo $X',
+    'ls ' + '{a,b,c,d}'.repeat(12),
+    '$('.repeat(20000),
+  ]) {
+    allowed(sh('R', command));
+    refused(sh('R', `rm src/a.ts; ${command}`), /cannot change the project/);
+  }
+  refused(sh('R', 'rm **/*.ts'), /cannot change the project/);
+  refused(sh('R', 'rm src/' + '{a,b,c,d}'.repeat(12)), /cannot change the project/);
+  allowed(sh('R', 'rm /tmp/' + '{a,b,c,d}'.repeat(12)));
+  assert.ok(performance.now() - from < 3000);
+});
+
+test('a shell command that writes a spec needs the right to write it', () => {
+  refused(run('R', 'echo x > WIP_specs/hold.md'), /"Session A" holds hold\.md/);
+  refused(run('R', "sed -i '' 's/a/b/' WIP_specs/hold.md"), /"Session A" holds hold\.md/);
+  refused(run('R', 'cp src/a.ts WIP_specs/hold.md'), /"Session A" holds hold\.md/);
+  refused(run('R', 'rm -rf WIP_specs'), /holds (free|hold)\.md/);
+  refused(run('R', 'echo x > todo_specs/new.md'), /starts in WIP_specs/);
+  allowed(run('A', "sed -i '' 's/a/b/' WIP_specs/hold.md"));
+  allowed(run('A', 'cat src/a.ts >> WIP_specs/hold.md'));
+});
+
 test('the same hook is run when a prompt is sent and when a turn ends', () => {
   const { hooks } = L.settings('/bin/lemux-lock');
   for (const event of ['PreToolUse', 'UserPromptSubmit', 'Stop'] as const)
@@ -417,8 +504,8 @@ test('another port, and the workshop command itself, are let through', () => {
   allowed(run('A', 'workshop take hold.md'));
 });
 
-test('the app’s records are out of a session’s reach, and another app.json is not', () => {
-  refused(run('A', `cat ${store}`), /own records/);
+test('the app’s records are not a session’s to write, and another app.json is', () => {
+  refused(run('A', `rm ${store}`), /own records/);
   refused(run('A', `echo '{}' > "${store}"`), /own records/);
   refused(write('A', store), /own records/);
   allowed(run('A', 'cat app.json src/app.json'));

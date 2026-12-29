@@ -11,15 +11,13 @@ const at = (key: W.Group['key'], name = 'altitude-hold.md'): W.Place => {
   return { group, name };
 };
 const title = (id: string) => `Session ${id}`;
-// A holds the spec, R can read it
+// A holds the spec; R and N are other sessions
 const held = () => {
   const w = W.empty();
   W.pass(w, 'altitude-hold.md', 'A');
-  W.letRead(w, 'altitude-hold.md', 'R');
   return w;
 };
-const readersOf = (w: W.Workshop, name = 'altitude-hold.md') => w.specs[name]?.readers ?? [];
-const NONE = { holds: [], reads: [], overrides: [], owns: [], shared: [], merged: [], code: undefined };
+const NONE = { holds: [], overrides: [], owns: [], shared: [], merged: [], code: undefined };
 
 // ---------- where specs are ----------
 test('a spec is placed by its status folder and named by its path inside it', () => {
@@ -161,8 +159,8 @@ test('missing saved state reads as an empty workshop', () => {
 });
 
 test('partial saved state keeps what it has and gains what it lacks', () => {
-  const w = W.read({ v: 0, specs: { 'a.md': { holder: 'A', readers: [] } } });
-  assert.equal(W.holderOf(w, 'a.md'), 'A');
+  const w = W.read({ v: 0, specs: { 'a.md': { holder: 'A', readers: ['R'] } } });
+  assert.deepEqual(w.specs, { 'a.md': { holder: 'A' } }); // who was let read it is dropped: every session is
   assert.deepEqual(w.artifacts, {});
   assert.deepEqual(w.merged, {});
   assert.deepEqual(w.code, []);
@@ -171,11 +169,11 @@ test('partial saved state keeps what it has and gains what it lacks', () => {
 });
 
 // ---------- who may do what ----------
-test('the holder writes its Draft, a reader reads, and a session with nothing gets nothing', () => {
+test('the holder writes its Draft, and every other session reads it', () => {
   const w = held();
   assert.equal(W.access(w, 'A', at('wip')), 'write');
   assert.equal(W.access(w, 'R', at('wip')), 'read');
-  assert.equal(W.access(w, 'N', at('wip')), 'none');
+  assert.equal(W.access(w, 'N', at('wip')), 'read');
 });
 
 test('from To do on a spec is agreed: its holder reads it and does not write it', () => {
@@ -187,12 +185,12 @@ test('from To do on a spec is agreed: its holder reads it and does not write it'
     assert.match(said, /workshop override altitude-hold\.md "<why>"/, key);
   }
   assert.equal(W.access(w, 'R', at('doing')), 'read');
-  assert.equal(W.access(w, 'N', at('doing')), 'none');
-  assert.equal(W.access(w, 'N', at('staging')), 'none');
+  assert.equal(W.access(w, 'N', at('doing')), 'read');
+  assert.equal(W.access(w, 'N', at('staging')), 'read');
 });
 
-test('nobody has access to a spec that was never given to anyone', () => {
-  assert.equal(W.access(W.empty(), 'A', at('wip')), 'none');
+test('a spec that was never given to anyone is read by all and written by none', () => {
+  assert.equal(W.access(W.empty(), 'A', at('wip')), 'read');
   assert.equal(W.holderOf(W.empty(), 'altitude-hold.md'), '');
 });
 
@@ -205,33 +203,19 @@ test('every session reads To do and Completed specs and none writes them', () =>
 test('what is allowed is not refused', () => {
   const w = held();
   assert.equal(W.refusal(w, 'A', at('wip'), 'write', title), '');
-  assert.equal(W.refusal(w, 'A', at('wip'), 'read', title), '');
-  assert.equal(W.refusal(w, 'R', at('wip'), 'read', title), '');
-  assert.equal(W.refusal(w, 'N', at('todo'), 'read', title), '');
-  assert.equal(W.refusal(w, 'N', at('done'), 'read', title), '');
 });
 
-test('a reader that writes is told who holds the spec, and the two ways there are', () => {
+test('a session that writes another’s spec is told who holds the spec, and the two ways there are', () => {
   const said = W.refusal(held(), 'R', at('wip'), 'write', title);
   assert.match(said, /^Refused\. The session "Session A" holds altitude-hold\.md\./);
   assert.match(said, /workshop override altitude-hold\.md "<why>"/);
   assert.match(said, /workshop take altitude-hold\.md/);
 });
 
-test('a session with nothing is refused reading and writing, and told who holds the spec', () => {
-  for (const wants of ['read', 'write'] as const) {
-    const said = W.refusal(held(), 'N', at('wip'), wants, title);
-    assert.match(said, /^Refused\. The session "Session A" holds altitude-hold\.md\./);
-    assert.match(said, /workshop take altitude-hold\.md/);
-  }
-});
-
 test('an unheld spec is refused with the news that nobody holds it', () => {
-  for (const wants of ['read', 'write'] as const) {
-    const said = W.refusal(W.empty(), 'N', at('doing'), wants, title);
-    assert.match(said, /^Refused\. Nobody holds altitude-hold\.md\./);
-    assert.match(said, /workshop take altitude-hold\.md/);
-  }
+  const said = W.refusal(W.empty(), 'N', at('doing'), 'write', title);
+  assert.match(said, /^Refused\. Nobody holds altitude-hold\.md\./);
+  assert.match(said, /workshop take altitude-hold\.md/);
 });
 
 test('writing a Completed spec is refused with the override and what it is not for', () => {
@@ -252,19 +236,12 @@ test('a new spec may be created in WIP_specs and nowhere else', () => {
 });
 
 // ---------- the person's gestures ----------
-test('passing a spec makes the old holder a reader', () => {
+test('a spec passed on is written by the new holder and read by the old one', () => {
   const w = held();
   W.pass(w, 'altitude-hold.md', 'B');
   assert.equal(W.access(w, 'B', at('wip')), 'write');
   assert.equal(W.access(w, 'A', at('wip')), 'read');
   assert.equal(W.access(w, 'R', at('wip')), 'read');
-});
-
-test('a reader that is passed the spec is no longer listed as a reader', () => {
-  const w = held();
-  W.pass(w, 'altitude-hold.md', 'R');
-  assert.equal(W.holderOf(w, 'altitude-hold.md'), 'R');
-  assert.deepEqual(readersOf(w), ['A']);
 });
 
 test('passing a spec to the session that holds it changes nothing', () => {
@@ -273,58 +250,39 @@ test('passing a spec to the session that holds it changes nothing', () => {
   assert.deepEqual(w, held());
 });
 
-test('letting a session read is remembered once and never makes the holder a reader', () => {
-  const w = held();
-  W.letRead(w, 'altitude-hold.md', 'R');
-  W.letRead(w, 'altitude-hold.md', 'A');
-  assert.deepEqual(readersOf(w), ['R']);
-  assert.equal(W.access(w, 'A', at('wip')), 'write');
-});
-
-test('a session stopped from reading has nothing, and the holder keeps the spec', () => {
-  const w = held();
-  W.stopReading(w, 'altitude-hold.md', 'R');
-  W.stopReading(w, 'unknown.md', 'R');
-  assert.equal(W.access(w, 'R', at('wip')), 'none');
-  assert.equal(W.access(w, 'A', at('wip')), 'write');
-});
-
 test('the session that creates a spec holds it, unless someone already does', () => {
   const w = W.empty();
   W.created(w, 'new.md', 'A');
   assert.equal(W.holderOf(w, 'new.md'), 'A');
   W.created(w, 'new.md', 'B');
   assert.equal(W.holderOf(w, 'new.md'), 'A');
-  assert.equal(W.access(w, 'B', at('wip', 'new.md')), 'none');
+  assert.equal(W.access(w, 'B', at('wip', 'new.md')), 'read');
 });
 
-test('a spec keeps its session and its readers from Draft to Staging, through To do', () => {
+test('a spec keeps its session from Draft to Staging, through To do', () => {
   const w = held();
   const path = ['wip', 'todo', 'doing', 'staging', 'doing', 'todo', 'wip', 'todo'] as const;
   path.slice(1).forEach((to, i) => {
     W.move(w, 'altitude-hold.md', path[i], to, W.PERSON, { branch: 'hover' });
     if (to === 'doing') W.setProgress(w, 'altitude-hold.md', 100);
     assert.equal(W.holderOf(w, 'altitude-hold.md'), 'A', to);
-    assert.deepEqual(readersOf(w), ['R'], to);
   });
 });
 
-test('a Completed spec has no holder and no readers left, and stays at 100', () => {
+test('a Completed spec has no holder left, and stays at 100', () => {
   const w = held();
   W.setProgress(w, 'altitude-hold.md', 100);
   W.move(w, 'altitude-hold.md', 'staging', 'done', W.PERSON);
   assert.equal(W.holderOf(w, 'altitude-hold.md'), '');
-  assert.deepEqual(readersOf(w), []);
   assert.equal(W.progressIn(w, 'altitude-hold.md'), 100);
 });
 
-test('a renamed spec keeps its holder, readers, percent and history under the new name', () => {
+test('a renamed spec keeps its holder, percent and history under the new name', () => {
   const w = held();
   W.move(w, 'altitude-hold.md', 'todo', 'doing', 'A', { branch: 'hover' });
   W.setProgress(w, 'altitude-hold.md', 40);
   W.renamed(w, 'altitude-hold.md', 'hover.md');
   assert.equal(W.holderOf(w, 'hover.md'), 'A');
-  assert.deepEqual(readersOf(w, 'hover.md'), ['R']);
   assert.equal(W.progressIn(w, 'hover.md'), 40);
   assert.deepEqual(
     w.specs['hover.md'].history?.map((e) => e.what),
@@ -359,14 +317,12 @@ test('a shared artifact is owned by every session until it is shared no more', (
 test('merging A into B gives B all that A had, and what was merged into A before', () => {
   const w = W.empty();
   W.pass(w, 'held.md', 'A');
-  W.letRead(w, 'read.md', 'A');
   W.give(w, 'art', 'A');
   W.merge(w, 'Z', 'A');
   W.merge(w, 'Y', 'B');
   W.merge(w, 'A', 'B');
   assert.deepEqual(W.holdings(w, 'B'), {
     holds: ['held.md'],
-    reads: ['read.md'],
     overrides: [],
     owns: ['art'],
     shared: [],
@@ -374,18 +330,6 @@ test('merging A into B gives B all that A had, and what was merged into A before
     code: undefined,
   });
   assert.deepEqual(W.holdings(w, 'A'), NONE);
-});
-
-test('after a merge the holder is not also a reader, whichever of the two held the spec', () => {
-  for (const [from, to] of [
-    ['A', 'R'],
-    ['R', 'A'],
-  ]) {
-    const w = held();
-    W.merge(w, from, to);
-    assert.equal(W.holderOf(w, 'altitude-hold.md'), to);
-    assert.deepEqual(readersOf(w), []);
-  }
 });
 
 test('merging a session into itself changes nothing', () => {
@@ -396,14 +340,12 @@ test('merging a session into itself changes nothing', () => {
 
 test('a compacted copy has all that the session it replaced had', () => {
   const w = held();
-  W.letRead(w, 'other.md', 'A');
   W.give(w, 'art', 'A');
   W.merge(w, 'Z', 'A');
   const had = W.holdings(w, 'A');
   W.replaced(w, 'A', 'A2');
   assert.deepEqual(W.holdings(w, 'A2'), had);
   assert.deepEqual(W.holdings(w, 'A'), NONE);
-  assert.deepEqual(readersOf(w), ['R']);
 });
 
 test('a compacted copy holds the spec the session had, whatever its status', () => {
@@ -434,9 +376,8 @@ test('a compacted copy keeps the override and what the session was to be told', 
   assert.deepEqual(W.notesFor(w, 'A2'), []); // told once
 });
 
-test('a deleted session leaves its specs unheld, and its reading and owning end', () => {
+test('a deleted session leaves its specs unheld, and its owning ends', () => {
   const w = held();
-  W.letRead(w, 'other.md', 'A');
   W.give(w, 'art', 'A');
   W.give(w, 'art', 'B');
   W.merge(w, 'A', 'A'); // nothing
@@ -444,7 +385,6 @@ test('a deleted session leaves its specs unheld, and its reading and owning end'
   W.gone(w, 'A');
   W.gone(w, 'Z');
   assert.equal(W.holderOf(w, 'altitude-hold.md'), '');
-  assert.deepEqual(readersOf(w), ['R']); // the readers stay
   assert.deepEqual(W.holdings(w, 'A'), NONE);
   assert.equal(W.owns(w, 'B', 'art'), true);
   assert.deepEqual(W.holdings(w, 'B').merged, []);
@@ -458,7 +398,6 @@ test('holdings lists only what the session itself has, with the shared artifacts
   W.share(w, 'all', true);
   assert.deepEqual(W.holdings(w, 'R'), {
     holds: ['mine.md'],
-    reads: ['altitude-hold.md'],
     overrides: [],
     owns: ['art'],
     shared: ['all'],
@@ -600,11 +539,10 @@ test('a session that moves a spec nobody holds into Draft or In progress holds i
   assert.equal(W.holderOf(w, SPEC), ''); // the person moving it gives it to nobody
 });
 
-test('the person starting a spec with another session passes it, and the one that had it reads it', () => {
+test('the person starting a spec with another session passes it', () => {
   const w = held();
   W.move(w, SPEC, 'todo', 'doing', W.PERSON, { holder: 'B', branch: 'hover' });
   assert.equal(W.holderOf(w, SPEC), 'B');
-  assert.deepEqual(readersOf(w), ['R', 'A']);
   assert.equal(w.specs[SPEC].branch, 'hover');
 });
 
@@ -863,7 +801,7 @@ test('a code override opens one branch to one session, until it says done', () =
 test('a code override opens no spec’s text, and a spec’s override no code', () => {
   const w = building();
   W.overrideCode(w, 'N', 'main', 'why');
-  assert.equal(W.access(w, 'N', at('doing')), 'none');
+  assert.equal(W.access(w, 'N', at('doing')), 'read');
   W.override(w, SPEC, 'R', 'why');
   assert.match(build(w, 'R', 'main'), /^Refused\./);
 });
@@ -972,7 +910,6 @@ test('a pass is a line of the spec’s history, and passing to its holder is not
   W.handed(w, SPEC, 'B', W.PERSON, 7);
   W.handed(w, SPEC, 'B', W.PERSON, 8);
   assert.equal(W.holderOf(w, SPEC), 'B');
-  assert.deepEqual(readersOf(w), ['R', 'A']);
   assert.deepEqual(w.specs[SPEC].history, [{ at: 7, by: 'person', what: 'pass', session: 'B' }]);
 });
 

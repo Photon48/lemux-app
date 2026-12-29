@@ -3,29 +3,27 @@
 // in, and one table here says which moves between statuses there are, for the
 // person and for a session alike. This file is the rules, with nothing of the
 // server in it. The app keeps one Workshop per folder in app.json and asks
-// here before a session reads or writes a spec, moves one, or changes code.
+// here before a session writes a spec, moves one, or changes code.
 import fs from 'node:fs';
 import path from 'node:path';
 
 // ---------- where specs are ----------
 // Five folders at the root of the main checkout. The folder a spec is in is
 // its status. `held`: a spec there has a session, and keeps it from one such
-// status to the next; only Completed has none. `open`: every session may read
-// it.
+// status to the next; only Completed has none. Every session may read every spec.
 export type Group = {
   key: 'wip' | 'todo' | 'doing' | 'staging' | 'done';
   name: string;
   folder: string;
   held: boolean;
-  open: boolean;
 };
 export type Key = Group['key'];
 export const GROUPS: readonly Group[] = [
-  { key: 'wip', name: 'Draft', folder: 'WIP_specs', held: true, open: false },
-  { key: 'todo', name: 'To do', folder: 'todo_specs', held: true, open: true },
-  { key: 'doing', name: 'In progress', folder: 'in_progress_specs', held: true, open: false },
-  { key: 'staging', name: 'Staging', folder: 'staging_specs', held: true, open: false },
-  { key: 'done', name: 'Completed', folder: 'completed_specs', held: false, open: true },
+  { key: 'wip', name: 'Draft', folder: 'WIP_specs', held: true },
+  { key: 'todo', name: 'To do', folder: 'todo_specs', held: true },
+  { key: 'doing', name: 'In progress', folder: 'in_progress_specs', held: true },
+  { key: 'staging', name: 'Staging', folder: 'staging_specs', held: true },
+  { key: 'done', name: 'Completed', folder: 'completed_specs', held: false },
 ];
 export const groupOf = (key: string) => GROUPS.find((g) => g.key === key);
 // the word a session types for each status, and the status it means by what it typed:
@@ -173,7 +171,6 @@ const KEPT_OF: (keyof Kept)[] = ['pr', 'subject', 'saved', 'checkpoints', 'unsen
 export type SpecRec = Kept & {
   tidy?: true; // merged: its folder and branch go once no session is at work in it
   holder?: string;
-  readers: string[];
   progress?: number; // once it has been In progress; gone again in Draft
   branch?: string; // the branch it is built on, from when it was started
   seen?: Key; // the status the app last saw it in, or put it in
@@ -202,11 +199,13 @@ export function read(saved: unknown): Workshop {
   const s = (typeof saved === 'object' && saved !== null ? saved : {}) as Partial<Workshop>;
   const w = { ...empty(), ...s, v: VERSION };
   Reflect.deleteProperty(w, 'free'); // older records: the free hand there used to be
+  // and who was let read a spec, from when not every session could
+  for (const spec of Object.values(w.specs)) Reflect.deleteProperty(spec, 'readers');
   return w;
 }
 const uniq = (ids: string[]) => [...new Set(ids)];
 const without = (ids: string[], id: string) => ids.filter((x) => x !== id);
-const specOf = (w: Workshop, name: string) => (w.specs[name] ??= { readers: [] });
+const specOf = (w: Workshop, name: string) => (w.specs[name] ??= {});
 const artOf = (w: Workshop, id: string) => (w.artifacts[id] ??= { owners: [] });
 const KEPT = 200; // lines of history
 function record(s: SpecRec, e: Event) {
@@ -216,8 +215,7 @@ function record(s: SpecRec, e: Event) {
 function tidy(w: Workshop) {
   for (const [n, s] of Object.entries(w.specs)) {
     if (!s.overrides?.length) Reflect.deleteProperty(s, 'overrides');
-    const says =
-      s.holder || s.readers.length || s.progress !== undefined || s.branch || s.seen || s.history?.length;
+    const says = s.holder || s.progress !== undefined || s.branch || s.seen || s.history?.length;
     if (!says && !s.overrides) Reflect.deleteProperty(w.specs, n);
   }
   for (const [n, m] of Object.entries(w.merged)) if (!m.length) Reflect.deleteProperty(w.merged, n);
@@ -225,24 +223,21 @@ function tidy(w: Workshop) {
 }
 
 // ---------- specs: who may do what ----------
-// A Draft is edited freely by its holder. From To do on the text is agreed:
+// Every session reads every spec. A Draft is edited freely by its holder. From To do on the text is agreed:
 // it changes through an override only, its holder included.
-export type Access = 'write' | 'read' | 'none';
+export type Access = 'write' | 'read';
 export const overriding = (w: Workshop, session: string, name: string) =>
   !!w.specs[name]?.overrides?.some((o) => o.by === session);
 export function access(w: Workshop, session: string, at: Place): Access {
   const s = w.specs[at.name];
   if (overriding(w, session, at.name)) return 'write';
-  if (at.group.key === 'wip' && s?.holder === session) return 'write';
-  // To do and Completed: reference material for every session
-  if (at.group.open || s?.holder === session) return 'read';
-  return s?.readers.includes(session) ? 'read' : 'none';
+  return at.group.key === 'wip' && s?.holder === session ? 'write' : 'read';
 }
 export const holderOf = (w: Workshop, name: string) => w.specs[name]?.holder ?? '';
 
 // What a session is told when the lock stops it: what happened, and what to
 // do next. `title` gives a session's name as the person sees it.
-export type Wants = 'read' | 'write' | 'create';
+export type Wants = 'write' | 'create';
 const overrideLine = (name: string) => `workshop override ${name} "<why>"`;
 export function refusal(
   w: Workshop,
@@ -256,14 +251,9 @@ export function refusal(
     return group.key === 'wip'
       ? ''
       : `Refused. A new spec starts in ${GROUPS[0].folder}/. A spec's status is changed with: workshop move <spec> <status>`;
-  const has = access(w, session, at);
-  if (has === 'write' || (has === 'read' && wants === 'read')) return '';
+  if (access(w, session, at) === 'write') return '';
   const holder = holderOf(w, name);
   const who = `The session "${title(holder)}"`;
-  if (wants === 'read')
-    return holder
-      ? `Refused. ${who} holds ${name}. Ask the person whether they will let you read it, or whether you should take it over; if they agree, run: workshop take ${name}`
-      : `Refused. Nobody holds ${name}. To hold it, run: workshop take ${name}`;
   if (group.key === 'done')
     return `Refused. ${name} is Completed. If its text has to be changed, run: ${overrideLine(name)}. An override changes the text only. It does not reopen the spec or let you build from it: new work is a new spec.`;
   if (holder === session)
@@ -274,29 +264,15 @@ export function refusal(
 }
 
 // ---------- specs: holding ----------
-// Pass: `to` becomes the only session that holds it. The one who held it
-// keeps reading it: it has the text in its conversation already and will
-// usually have to follow the spec.
+// Pass: `to` becomes the only session that holds it.
 export function pass(w: Workshop, name: string, to: string) {
-  const s = specOf(w, name);
-  const was = s.holder;
-  s.holder = to;
-  s.readers = without(uniq([...s.readers, ...(was && was !== to ? [was] : [])]), to);
+  specOf(w, name).holder = to;
 }
 // Pass, on the record: who gave it to whom. A session that takes a spec nobody holds gives it to itself.
 export function handed(w: Workshop, name: string, to: string, by: Who, at = Date.now()) {
   if (holderOf(w, name) === to) return;
   pass(w, name, to);
   record(specOf(w, name), { at, by, what: 'pass', session: to });
-}
-export function letRead(w: Workshop, name: string, session: string) {
-  const s = specOf(w, name);
-  if (s.holder !== session) s.readers = uniq([...s.readers, session]);
-}
-export function stopReading(w: Workshop, name: string, session: string) {
-  const s = w.specs[name];
-  if (s) s.readers = without(s.readers, session);
-  tidy(w);
 }
 // the session that wrote a new spec holds it
 export function created(w: Workshop, name: string, by: string) {
@@ -386,10 +362,7 @@ export function move(
     s.progress ??= 0;
     if (more.branch !== undefined) builtOn(w, name, more.branch);
   }
-  if (to === 'done') {
-    Reflect.deleteProperty(s, 'holder');
-    s.readers = [];
-  }
+  if (to === 'done') Reflect.deleteProperty(s, 'holder');
   Reflect.deleteProperty(s, 'overrides'); // an override does not outlast the status it was opened in
   s.seen = to;
   record(s, {
@@ -437,7 +410,7 @@ export function saved(
   const had = { collision: s.collision?.join(), skipped: s.skipped?.join() };
   const keep = <K extends keyof Kept>(k: K, v: Kept[K] | undefined | '') => {
     if (v === undefined || v === '' || (Array.isArray(v) && !v.length)) Reflect.deleteProperty(s, k);
-    else s[k] = v as SpecRec[K];
+    else s[k] = v;
   };
   if (x.made || s.saved === undefined) s.saved = at;
   keep('unsent', x.unsent);
@@ -564,8 +537,7 @@ export function seen(w: Workshop, specs: SpecFile[], at = Date.now()) {
   // a spec whose file is gone is remembered only for what was done with it
   const here = new Set(specs.map((s) => s.name));
   for (const [n, s] of Object.entries(w.specs))
-    if (!here.has(n) && !s.holder && !s.readers.length && !s.history?.length)
-      Reflect.deleteProperty(w.specs, n);
+    if (!here.has(n) && !s.holder && !s.history?.length) Reflect.deleteProperty(w.specs, n);
 }
 // where a strayed spec came from, and why it may not be where it is
 export function strayed(w: Workshop, at: Place): { from: Key; why: string } | undefined {
@@ -731,7 +703,6 @@ function everywhere(w: Workshop, id: string, to: string) {
       if (to) s.holder = to;
       else Reflect.deleteProperty(s, 'holder');
     }
-    s.readers = without(swap(s.readers), s.holder ?? '');
     if (s.overrides)
       s.overrides = s.overrides.flatMap((o) => (o.by !== id ? [o] : to ? [{ ...o, by: to }] : []));
   }
@@ -743,7 +714,7 @@ function everywhere(w: Workshop, id: string, to: string) {
   Reflect.deleteProperty(w.notes, id);
   if (told && to) w.notes[to] = [...(w.notes[to] ?? []), ...told];
 }
-// Merge: A folds into B. What A held, could read and owned is B's now, and so
+// Merge: A folds into B. What A held and owned is B's now, and so
 // is what was folded into A before.
 export function merge(w: Workshop, a: string, b: string) {
   if (a === b) return;
@@ -754,7 +725,7 @@ export function merge(w: Workshop, a: string, b: string) {
 }
 // Compact: a tiny copy took the session's place. It is the same session to the
 // person, so all that the session had is the copy's: what it holds in every
-// status, what it reads, its open overrides, code included.
+// status, its open overrides, code included.
 export function replaced(w: Workshop, was: string, now: string) {
   if (was === now) return;
   everywhere(w, was, now);
@@ -777,7 +748,6 @@ export function holdings(w: Workshop, session: string) {
   const specs = Object.entries(w.specs);
   return {
     holds: specs.filter(([, s]) => s.holder === session).map(([n]) => n),
-    reads: specs.filter(([, s]) => s.readers.includes(session)).map(([n]) => n),
     overrides: specs.filter(([, s]) => s.overrides?.some((o) => o.by === session)).map(([n]) => n),
     owns: Object.entries(w.artifacts)
       .filter(([, a]) => a.owners.includes(session))

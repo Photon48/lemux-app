@@ -4,7 +4,7 @@
 # starts and tells it where the app is and which session it is. It only asks:
 # the answer, and anything that changes, comes from the app.
 #
-#   workshop                           what you hold, can read and own, and whether you can change code
+#   workshop                           what you hold and own, and whether you can change code
 #   workshop who <name>                who holds a spec or owns an artifact
 #   workshop move <spec> <status>      change a spec's status: draft, todo, in-progress, staging, completed
 #   workshop move <spec> staging "<subject>"      with its one line on main: "feat(ui): add dark mode"

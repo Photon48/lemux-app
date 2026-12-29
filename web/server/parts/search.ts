@@ -131,9 +131,7 @@ function facts(app: App) {
     ...specs.map((s) => ({
       spec: s.name,
       status: s.group.name,
-      ...(s.group.held
-        ? { holder: W.holderOf(w, s.name) || 'nobody', readers: w.specs[s.name]?.readers ?? [] }
-        : {}),
+      ...(s.group.held ? { holder: W.holderOf(w, s.name) || 'nobody' } : {}),
       ...(w.specs[s.name]?.progress === undefined || s.group.key === 'wip'
         ? {}
         : { percent: w.specs[s.name].progress }),

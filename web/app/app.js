@@ -445,8 +445,8 @@ function turnEl(t) {
 }
 
 // ---------- specs ----------
-// The folder's specs, by status. One session at most holds a spec and can edit it; others can be
-// let read it. All of it changes by the person's hand only: a spec dragged onto something, or a
+// The folder's specs, by status. One session at most holds a spec and can edit it; every
+// session can read it. All of it changes by the person's hand only: a spec dragged onto something, or a
 // session's request answered.
 const DOC =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L12 4v10.5H4z"/><path d="M6 7h4M6 9.5h4M6 12h2.5"/></svg>';
@@ -456,7 +456,6 @@ const groupOf = (s) => st.shop.groups.find((g) => g.key === s.group) || {};
 const nameOf = (id) =>
   byId(id)?.title || (id !== st.cur ? 'a session that is gone' : st.fork ? 'new side quest' : 'new session');
 const quoted = (id) => `"${nameOf(id)}"`; // in a question, as the server words them
-const canRead = (s, id) => groupOf(s).open || s.holder === id || s.readers.includes(id);
 // How far along: the app's record of it. A Draft has none, and neither has a spec that was never
 // started. It changes while the spec is In progress; in To do and Staging it stands still.
 const sofar = (s) => (s.group === 'wip' ? undefined : (s.progress ?? { done: 100 }[s.group]));
@@ -757,7 +756,7 @@ function renderViewer() {
   const s = specBy(viewing);
   if (viewer.hidden || !s) return;
   const g = groupOf(s);
-  draw($('#viewer-head'), [s, nameOf(s.holder), s.readers.map(nameOf)], () => [
+  draw($('#viewer-head'), [s, nameOf(s.holder)], () => [
     h(
       'div',
       { className: 'vhead' },
@@ -788,23 +787,7 @@ function renderViewer() {
         // nobody has it: the session that last edited it, as a hint for who to hand it to
         !s.holder &&
           byId(s.last) &&
-          h('span', { className: 'lab', textContent: `last edited by ${nameOf(s.last)}` }),
-        !g.open && h('span', { className: 'lab', textContent: 'Readers' }),
-        s.readers.map((id) =>
-          h(
-            'span',
-            { className: 'schip' },
-            h('span', { className: 'name', textContent: nameOf(id) }),
-            h('button', {
-              className: 'x',
-              textContent: '×',
-              title: `${nameOf(id)} can no longer read it`,
-              onclick: () => change('read', { spec: s.name, session: id, on: false }),
-            })
-          )
-        ),
-        !g.open && !s.readers.length && h('span', { className: 'lab', textContent: 'none' }),
-        g.open && h('span', { className: 'lab', textContent: 'every session can read it' })
+          h('span', { className: 'lab', textContent: `last edited by ${nameOf(s.last)}` })
       ),
   ]);
   draw($('#viewer-body'), [s.name, written, past], () => [
@@ -879,8 +862,7 @@ function dropOn(s, el) {
   }
   const work = el.closest('#work');
   if (!work || !st.cur) return null;
-  const says = canRead(s, st.cur) ? 'Put it in the prompt' : `Let ${nameOf(st.cur)} read it`;
-  return { el: work, says, run: () => bringSpec(s.name) };
+  return { el: work, says: 'Put it in the prompt', run: () => bringSpec(s.name) };
 }
 function aim(at) {
   if (aimed?.el !== at?.el) {
@@ -962,13 +944,9 @@ function moveTo(name, group) {
   else if (group === 'staging') toast(`Moving ${name} to ${to.name}…`, 30_000);
   return change('move', { spec: name, group });
 }
-// dropped on the working area: the open session can read it, and its name goes into the prompt
+// dropped on the working area: its name goes into the open session's prompt
 const bringSpec = guard(async (name) => {
-  const into = st.cur;
-  const s = specBy(name);
-  if (!canRead(s, into)) await api('/api/workshop/read', { spec: name, session: into, on: true });
-  void loadShop();
-  await bring(into, [{ spec: s.name }]);
+  await bring(st.cur, [{ spec: name }]);
 });
 
 // ---------- questions ----------
