@@ -50,3 +50,15 @@ test('a note in the middle of a turn leaves it open', () => {
   );
   assert.equal(open(user('<command-name>/clear</command-name>')), false);
 });
+
+test('cc stopped at a question of its own until the person has answered', () => {
+  const asks = (...recs: object[]) =>
+    ending(recs.map((r) => JSON.stringify({ parentUuid: null, ...r })).join('\n')).asks;
+  const use = (name: string) => ({
+    type: 'assistant',
+    message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', name }] },
+  });
+  assert.equal(asks(asked, use('AskUserQuestion')), true);
+  assert.equal(asks(asked, use('Bash')), false);
+  assert.equal(asks(asked, use('AskUserQuestion'), user([{ type: 'tool_result', content: 'yes' }])), false);
+});

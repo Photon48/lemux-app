@@ -80,6 +80,12 @@ const NUDGES = [
     act: ['Compact', () => L.askCompact(st.cur)],
   },
   {
+    // highlighting is a gesture nobody finds by looking
+    kind: 'aside',
+    about: (s) => said(s) && !L.asides?.().length && !st.sessions.some((x) => x.parent) && 'aside',
+    says: () => 'Highlight any words cc wrote to ask about them. The answer opens right there.',
+  },
+  {
     kind: 'merge',
     about: (s) => said(s) && byId(s.parent) && s.id,
     says: (s) =>
@@ -102,7 +108,7 @@ const NUDGES = [
   {
     kind: 'older',
     about: () => L.unlisted() && 'older',
-    says: () => 'Older sessions are not listed. Type in Search to find one.',
+    says: () => 'Only what you are working on is listed. The other sessions are under Older, below the list.',
   },
   {
     kind: 'ask',

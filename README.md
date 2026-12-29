@@ -48,9 +48,10 @@ during the install, which takes `python3`, `make` and a C++ compiler.
 
 ### Ask a side quest
 
-Select words in an answer and ask about them. A new session opens that knows
-everything the first one did, while the first one carries on with its work. The
-words stay lit, with a link to the side quest.
+Highlight words in an answer, type a question and press Enter. The answer opens
+right there, while the session carries on with its work. The words stay lit:
+point at them to read it again. To ask more, continue in a session. It opens as
+a new one that knows everything the first one did.
 
 <p align="center">
   <img src="assets/side-quest.webp" alt="Words selected in an answer, a question typed under them, and a side quest opening under its session in the list." width="100%">

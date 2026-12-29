@@ -25,6 +25,7 @@ import { lastEdited, type Last } from './lastedited.js';
 import { shared } from './parts/shared.js';
 import { closed, merge, mergeNow, draftAfter, reopened } from './parts/merge.js';
 import { firstPrompt } from './parts/first-prompt.js';
+import { asides, BRIEF, type Aside } from './parts/asides.js';
 import { search } from './parts/search.js';
 import { widgetNames, widgetSaid, widgets, type Shelf } from './parts/widgets.js';
 
@@ -148,6 +149,11 @@ type Store = {
   replaced: Record<string, string>;
   parent: Record<string, string>;
   marks: Record<string, string>;
+  // what stood around those words, to light the same ones
+  around: Record<string, { before: string; after: string }>;
+  asides: Record<string, Aside>; // questions answered in a card, by the copy that answered (parts/asides.ts)
+  looked: Record<string, number>; // when the person last had a session before them
+  lookedFrom: number; // since when that is kept: what was said before it waits for nobody
   folded: Record<string, string>; // merged: a session → the one it went into; it stays on disk and is never run again
   widgets?: Record<string, Shelf>; // by session: which of its widgets are in the bar (parts/widgets.ts)
   workshop?: Record<string, unknown>; // by folder: who holds and owns what (workshop.ts)
@@ -161,7 +167,11 @@ function load(): Store {
   } catch {
     /* first run */
   }
-  return { archived: [], replaced: {}, parent: {}, marks: {}, folded: {}, ...saved };
+  return {
+    ...{ archived: [], replaced: {}, parent: {}, marks: {}, around: {}, folded: {} },
+    ...{ asides: {}, looked: {}, lookedFrom: 0 },
+    ...saved,
+  };
 }
 function save(change: (s: Store) => void) {
   const s = load();
@@ -260,6 +270,7 @@ function lockSays(me: string, b: Record<string, unknown>): string {
       reshape((w) => (notes = W.notesFor(w, me)));
       says.push(`From lemux-app, since your last turn:\n${notes.map((n) => `- ${n}`).join('\n')}`);
     }
+    if (load().asides[me]) says.push(BRIEF);
     const names = aliasesSay(me, str(b.prompt));
     if (names) says.push(names);
     return says.length ? JSON.stringify(L.told(says.join('\n\n'))) : '';
@@ -1189,6 +1200,7 @@ type Meta = {
   size: number;
   at: number; // when something was last said, which is what the list goes by
   open: boolean; // the last thing said is not the end of a turn: cc was, or is, at work
+  asks: boolean; // the last thing it did is ask the person something
   born: string; // the folder the session started in
   cwd: string; // the folder it last worked in
   long: boolean; // its conversation has grown to where it is worth shortening
@@ -1248,6 +1260,7 @@ function meta(id: string): Meta | null {
     size: st.size,
     at: end.at || st.mtimeMs,
     open: end.open,
+    asks: end.asks,
     born,
     cwd,
     long: fullness(text) > LONG,
@@ -1256,13 +1269,9 @@ function meta(id: string): Meta | null {
   return m;
 }
 // The folder a session is run in: its branch's, which is where Claude Code
-// looks for it. A new one starts where its parent is, or on the branch asked for.
-function cwdFor(id: string, fork?: unknown, branch?: unknown): string {
-  const b = fs.existsSync(fileOf(id))
-    ? branchOf(id)
-    : isId(fork)
-      ? branchOf(fork)
-      : branchesNow.find((x) => x.name === branch);
+// looks for it. A new one starts on the branch asked for.
+function cwdFor(id: string, branch?: unknown): string {
+  const b = fs.existsSync(fileOf(id)) ? branchOf(id) : branchesNow.find((x) => x.name === branch);
   return b?.path && fs.existsSync(b.path) ? b.path : DIR;
 }
 // cc is at work: its turn is unfinished and it last said or did something in the last few
@@ -1288,13 +1297,16 @@ function list() {
     return id;
   };
   const rows = [...ids]
-    .filter((id) => !st.folded[id]) // merged into another
+    .filter((id) => !st.folded[id] && !st.asides[id]) // merged into another, or only a card
     .filter((id) => now(id) === id) // an original is out of sight for as long as its tiny copy exists
     .flatMap((id) => {
       const m = meta(id);
       if (!m) return [];
       const parent = st.parent[id] ? now(st.parent[id]) : '';
       const on = branchOf(id);
+      const looked = st.looked[id] ?? 0;
+      const asks = m.asks && clis.has(id); // it stands at the question, wherever the person is
+      const turn = asks || (!m.open && m.at > (looked || st.lookedFrom));
       // it started on one branch and moved to another: the first keeps a way to it
       const from = holding(m.born);
       return [
@@ -1305,11 +1317,14 @@ function list() {
           state: atWork(m) ? 'busy' : 'idle',
           archived: st.archived.includes(id),
           ...(m.long ? { long: true } : {}),
+          ...(looked ? { looked } : {}),
+          ...(asks ? { asks } : {}),
+          ...(turn && !st.archived.includes(id) ? { turn: true } : {}),
           live: clis.has(id), // its CLI is open here
           file: fileOf(id),
           branch: on.name,
           ...(from && from !== on ? { from: from.name } : {}),
-          ...(parent && parent !== id ? { parent, excerpt: st.marks[id] } : {}),
+          ...(parent && parent !== id ? { parent, excerpt: st.marks[id], around: st.around[id] } : {}),
         },
       ];
     });
@@ -1321,7 +1336,7 @@ function list() {
       rows.push({
         id,
         title: 'new session',
-        mtime: Date.now(),
+        mtime: cli.at,
         state: 'idle',
         archived: false,
         live: true,
@@ -1484,6 +1499,8 @@ function replace(id: string, copy: string) {
     s.replaced[id] = copy;
     if (s.parent[id]) s.parent[copy] = s.parent[id];
     if (s.marks[id]) s.marks[copy] = s.marks[id];
+    if (s.around[id]) s.around[copy] = s.around[id];
+    s.looked[copy] = Date.now(); // the person asked for it
     if (s.archived.includes(id)) s.archived.push(copy);
   });
   reshape((w) => W.replaced(w, id, copy)); // what it held, read and owned is the copy's
@@ -1636,6 +1653,11 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
     if (req.headers['x-lemux-page'] !== PAGE)
       return json(res, 403, { error: 'only the person can do this, in the app' });
     for (const part of PARTS) if (await part.post?.(p, b, req, res, app)) return;
+    if (p === '/api/workshop/looked') {
+      if (!id) return json(res, 400, { error: 'no session named' });
+      save((s) => (s.looked[id] = Date.now()));
+      return json(res, 200, { ok: true });
+    }
     if (p === '/api/workshop/answer') {
       const a = asks.find((x) => x.id === str(b.ask));
       if (!a || !settle(a.id, b.yes === true)) return json(res, 404, { error: 'that was already answered' });
@@ -1834,6 +1856,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, p: strin
         delete s.replaced[x];
         delete s.parent[x];
         delete s.marks[x];
+        delete s.around[x];
+        delete s.looked[x];
       }
     });
     nameThings((names) => all.forEach((x) => Reflect.deleteProperty(names, x)));
@@ -1914,6 +1938,7 @@ type Cli = {
   sockets: Set<WebSocket>;
   cwd: string;
   typed: boolean;
+  at: number; // when it was started, or last written in
   draft: string; // what is typed and not sent, as near as the keys tell
 };
 const clis = new Map<string, Cli>();
@@ -1970,37 +1995,20 @@ function cliEnv(id: string): NodeJS.ProcessEnv {
   return env;
 }
 
-function cliFor(id: string, size: Size, q: URLSearchParams): Cli {
-  const ask = q.get('cmd') || '';
+function cliFor(id: string, size: Size): Cli {
   const had = clis.get(id);
   if (had) return had;
-  // a side quest: the parent's whole conversation under a new id, named for its first question
-  const fork = isId(q.get('fork')) && fs.existsSync(fileOf(q.get('fork')!)) ? q.get('fork')! : '';
-  const how = fs.existsSync(fileOf(id))
-    ? ['--resume', id]
-    : fork
-      ? ['--resume', fork, '--fork-session', '--session-id', id]
-      : ['--session-id', id];
-  if (fork && how.length > 2) {
-    const excerpt = (q.get('excerpt') || '').slice(0, 1000);
-    const name = (q.get('name') || '').replace(/\s+/g, ' ').slice(0, 60);
-    save((s) => {
-      s.parent[id] = fork;
-      if (excerpt) s.marks[id] = excerpt;
-    });
-    aliasesFrom(fork, id);
-    let tries = 60; // the name can only be written once claude has made the file
-    const naming = setInterval(() => {
-      if (fs.existsSync(fileOf(id)) && name) rename(id, name);
-      if (fs.existsSync(fileOf(id)) || !--tries) clearInterval(naming);
-    }, 1500);
-  }
-  const term = pty.spawn(
-    CLAUDE_BIN,
-    ['--dangerously-skip-permissions', ...TOLD, ...how, ...(ask ? [ask] : [])],
-    size
-  );
-  const cli: Cli = { term, tail: '', sockets: new Set(), cwd: size.cwd, typed: false, draft: '' };
+  const how = fs.existsSync(fileOf(id)) ? ['--resume', id] : ['--session-id', id];
+  const term = pty.spawn(CLAUDE_BIN, ['--dangerously-skip-permissions', ...TOLD, ...how], size);
+  const cli: Cli = {
+    term,
+    tail: '',
+    sockets: new Set(),
+    cwd: size.cwd,
+    typed: false,
+    at: Date.now(),
+    draft: '',
+  };
   term.onData((d) => {
     cli.tail = (cli.tail + d).slice(-300_000);
     for (const ws of cli.sockets) ws.send(d);
@@ -2080,12 +2088,12 @@ server.on('upgrade', (req, socket, head) => {
       name: 'xterm-256color',
       cols: Number(q.get('cols')) || 100,
       rows: Number(q.get('rows')) || 30,
-      cwd: cwdFor(id, q.get('fork'), q.get('branch')),
+      cwd: cwdFor(id, q.get('branch')),
       env: cliEnv(id),
     };
     if (q.get('run') === 'compact') return compactIn(ws, id, size);
     const again = clis.has(id);
-    const cli = cliFor(id, size, q);
+    const cli = cliFor(id, size);
     cli.sockets.add(ws);
     ws.on('close', () => {
       cli.sockets.delete(ws);
@@ -2098,6 +2106,7 @@ server.on('upgrade', (req, socket, head) => {
       if (m.d) {
         hold(cli.term.pid, m.d);
         cli.typed ||= typing(m.d);
+        if (typing(m.d)) cli.at = Date.now();
         cli.draft = draftAfter(cli.draft, m.d);
         cli.term.write(m.d);
       }
@@ -2180,6 +2189,7 @@ const app = {
   artNow,
   ownFolder: (name: string) => readyOwn(DIR, name),
   aliasesOf,
+  aliasesFrom,
   merged(from: string, into: string): void {
     for (const part of PARTS) part.merged?.(from, into, app);
   },
@@ -2208,12 +2218,13 @@ export type Part = {
   stopped?: (id: string, app: App) => void; // its turn ended
   start?: (app: App) => void; // the app is starting
 };
-const PARTS: Part[] = [shared, widgets, merge, search];
+const PARTS: Part[] = [shared, widgets, merge, search, asides];
 
 clipPrograms();
 writeGuide();
 writeLock();
 migrateProgress();
+if (!load().lookedFrom) save((s) => (s.lookedFrom = Date.now()));
 void tidyUp().catch((e: Error) => console.error(e.message));
 for (const part of PARTS) part.start?.(app);
 if (fs.existsSync(FILES)) readyDrops(DIR); // made before git was told to pass over it
