@@ -1,6 +1,7 @@
 // lemux-app — the page: the folder's sessions on the left, one of them on the right.
 import { marked } from '/vendor/marked.js';
 import { age, daysAgo, found, isListed, specTitle } from '/parts/listed.js';
+import { selecting } from '/parts/select.js';
 
 const $ = (s) => document.querySelector(s);
 function h(tag, props = {}, ...kids) {
@@ -1355,7 +1356,6 @@ const act = guard(async (path, body) => {
 
 // ---------- the terminal ----------
 const MAC = /Mac/.test(navigator.platform);
-const COPY_KEY = MAC ? '⌘C' : 'ctrl+c';
 const onScreen = (x) =>
   Array.from({ length: x.rows }, (_, n) =>
     x.buffer.active.getLine(x.buffer.active.viewportY + n).translateToString(true)
@@ -1367,13 +1367,9 @@ function inputTop(x) {
   const rules = onScreen(x).flatMap((line, n) => (line.startsWith('───') ? [n] : []));
   return rules.at(-2) ?? Infinity;
 }
-// where the CLI says it copied a highlight: at the right, on the line above its input box
-function saidCopied(x) {
-  const row = inputTop(x) - 1;
-  const line = onScreen(x)[row] ?? '';
-  const m = /copied [\d,.]+ chars? to clipboard(?=\s*$)/.exec(line);
-  return m && { row, col: m.index, width: m[0].length };
-}
+// put on the person's clipboard, because they pressed the keys for it
+const copyOut = (text) =>
+  void navigator.clipboard.writeText(text).catch(() => toast('Could not copy'));
 // A terminal on the page, wired to one on the server.
 // onPick is given what was highlighted in it, and where.
 async function connect(el, params, onClose, onPick) {
@@ -1394,7 +1390,9 @@ async function connect(el, params, onClose, onPick) {
       foreground: colour('ink'),
       cursor: colour('peach'),
       cursorAccent: colour('ground'),
-      selectionBackground: colour('here'),
+      selectionBackground: colour('aqua'),
+      selectionInactiveBackground: colour('aqua'), // while the question about it is typed
+      selectionForeground: colour('ground'),
     },
   });
   const fit = new FitAddon();
@@ -1418,63 +1416,19 @@ async function connect(el, params, onClose, onPick) {
   ws.onopen = () => send({ r: [x.cols, x.rows] }); // it may have changed while connecting
   ws.onmessage = (m) => x.write(m.data);
   x.onData((d) => send({ d }));
-  // The CLI does its own highlighting, and sends what was highlighted as a copy
-  // (OSC 52), which is how the page knows of it. Nothing is put on the
-  // clipboard: that takes Cmd+C, as anywhere else on a page.
-  let lit = '';
-  let mouse = { at: 0 };
-  const pickup = (text) => {
-    lit = text;
-    onPick?.(text, mouse);
-  };
-  box.addEventListener(
-    'mousedown',
-    (e) => {
-      lit = '';
-      const screen = box.querySelector('.xterm-screen').getBoundingClientRect();
-      const rowAt = (e) => Math.floor(((e.clientY - screen.top) / screen.height) * x.rows);
-      const row = rowAt(e);
-      mouse = { at: Infinity, input: row >= inputTop(x) };
-      const up = (e) => {
-        mouse = { ...mouse, x: e.clientX, y: e.clientY, at: Date.now() };
-        // an Option-drag highlights in the terminal itself
-        setTimeout(() => x.hasSelection() && pickup(x.getSelection()));
-      };
-      addEventListener('mouseup', up, { once: true, capture: true });
-    },
-    true
-  );
-  x.parser.registerOscHandler(52, (data) => {
-    // made just now by the mouse, not one replayed on coming back to a session
-    if (Date.now() - mouse.at < 2000)
-      pickup(new TextDecoder().decode(Uint8Array.from(atob(data.split(';').pop()), (c) => c.charCodeAt(0))));
-    return true;
-  });
+  // A copy the CLI makes by itself (OSC 52) is dropped: what is highlighted goes on the clipboard
+  // with Cmd+C, as anywhere else on a page.
+  x.parser.registerOscHandler(52, () => true);
+  const pick = selecting(x, box, { inputTop: () => inputTop(x), onPick: (...a) => onPick?.(...a) });
   x.attachCustomKeyEventHandler((e) => {
+    const lit = pick.text();
     if (e.type !== 'keydown' || !lit || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return true;
     const copy = e.key.toLowerCase() === 'c' && (MAC ? e.metaKey : e.ctrlKey);
-    if (copy) void navigator.clipboard.writeText(lit).catch(() => toast('Could not copy'));
+    if (copy) copyOut(lit);
     // typing takes the highlight away, and a second ctrl+c is cc's again
-    if (!MAC || !e.metaKey) lit = '';
+    if (!MAC || !e.metaKey) pick.clear();
     if (copy) e.preventDefault();
     return !copy;
-  });
-  // the CLI says it copied the highlight, which is not so here: say what does
-  const hint = h('span', { className: 'cli-hint', textContent: COPY_KEY + ' to copy', hidden: true });
-  box.append(hint);
-  x.onWriteParsed(() => {
-    const at = mouse.at && saidCopied(x);
-    hint.hidden = !at;
-    if (!at) return;
-    const screen = box.querySelector('.xterm-screen');
-    const [w, ht] = [screen.clientWidth / x.cols, screen.clientHeight / x.rows];
-    Object.assign(hint.style, {
-      left: screen.offsetLeft + at.col * w + 'px',
-      top: screen.offsetTop + at.row * ht + 'px',
-      width: at.width * w + 'px',
-      height: ht + 'px',
-      lineHeight: ht + 'px',
-    });
   });
   x.onResize((size) => send({ r: [size.cols, size.rows] }));
   let up = true;
@@ -1483,6 +1437,7 @@ async function connect(el, params, onClose, onPick) {
     up = false;
     sized.disconnect();
     cancelAnimationFrame(frame);
+    pick.stop();
     ws.onclose = null;
     ws.close();
     x.dispose();
@@ -1490,7 +1445,7 @@ async function connect(el, params, onClose, onPick) {
   };
   ws.onclose = (e) => close(e.reason); // the program ended on its own
   x.focus();
-  return { x, type: (d) => send({ d }), close };
+  return { x, pick, type: (d) => send({ d }), close };
 }
 
 // The working area: claude itself on the open session.

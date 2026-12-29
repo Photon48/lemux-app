@@ -900,17 +900,6 @@ button.link {
 #cli-body > .cli-pill:hover {
   max-width: 420px;
 }
-/* lies over the CLI's own line about having copied */
-.cli-hint {
-  position: absolute;
-  z-index: 8;
-  background: var(--ground);
-  color: var(--ink-2);
-  font-size: 12px;
-  text-align: right;
-  pointer-events: none;
-}
-
 /* ---- branches: a git branch in a folder of its own (from design/branches.html) ---- */
 .bi svg {
   width: 12px;
